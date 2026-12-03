@@ -1,0 +1,944 @@
+/* BoardCam — snap student work, put it on the board, mark it up.
+ * Photos live only in this page's memory on the iPad. Nothing is uploaded.
+ */
+(() => {
+'use strict';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const MAX_EDGE = 3200;           // longest side kept for a capture (px)
+const SIZES = [3, 6, 11];        // pen width on screen (px)
+const HL_FACTOR = 6;             // highlighter width = pen width × this
+const HL_COLOR = '#ffe600';
+const ERASER_R = 16;             // eraser radius on screen (px)
+
+const S = {
+  captures: [],
+  nextNum: 1,
+  split: false,
+  active: 0,
+  tool: 'pen',                   // 'pen' | 'hl' | 'eraser'
+  color: '#e53935',
+  sizeIdx: 1,
+  fingerDraws: false,
+};
+
+/* ---------------------------------------------------------------- utils */
+let toastTimer;
+function toast(msg, ms = 1800) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+function canvasToBlob(c, type = 'image/jpeg', q = 0.92) {
+  return new Promise((res, rej) =>
+    c.toBlob(b => (b ? res(b) : rej(new Error('Could not encode image'))), type, q));
+}
+
+async function loadImg(blob) {
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  return { img, url };
+}
+
+function fitSize(w, h, max) {
+  const s = Math.min(1, max / Math.max(w, h));
+  return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))];
+}
+
+function freeCanvas(c) { c.width = c.height = 0; }
+
+function makeThumb(img, w, h) {
+  const [tw, th] = fitSize(w, h, 260);
+  const c = document.createElement('canvas');
+  c.width = tw; c.height = th;
+  c.getContext('2d').drawImage(img, 0, 0, tw, th);
+  const u = c.toDataURL('image/jpeg', 0.8);
+  freeCanvas(c);
+  return u;
+}
+
+/* ------------------------------------------------------------- captures */
+async function addCapture(src, sw, sh) {
+  const [w, h] = fitSize(sw, sh, MAX_EDGE);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(src, 0, 0, w, h);
+  const blob = await canvasToBlob(c);
+  freeCanvas(c);
+  const { img, url } = await loadImg(blob);
+  const cap = { num: S.nextNum++, img, url, w, h, strokes: [], undo: [], thumb: makeThumb(img, w, h) };
+  S.captures.push(cap);
+  return cap;
+}
+
+async function importFiles(files) {
+  let last = null;
+  for (const f of files) {
+    try {
+      const { img, url } = await loadImg(f);
+      last = await addCapture(img, img.naturalWidth, img.naturalHeight);
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      toast('Could not open that image');
+    }
+  }
+  if (last) showInActive(last);
+}
+
+function capsShownIn(cap) { return panes.filter(p => p.cap === cap); }
+function renderCap(cap) { capsShownIn(cap).forEach(p => p.render()); }
+
+/* ---------------------------------------------------------------- drawing */
+function drawStroke(c, st, live) {
+  const p = st.pts;
+  if (!p.length) return;
+  c.save();
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  c.lineWidth = st.w;
+  c.strokeStyle = st.color;
+  if (st.hl) {
+    c.globalAlpha = live ? 0.4 : 0.55;
+    if (!live) c.globalCompositeOperation = 'multiply';
+  }
+  c.beginPath();
+  c.moveTo(p[0], p[1]);
+  if (p.length === 2) {
+    c.lineTo(p[0] + 0.01, p[1]);
+  } else {
+    for (let i = 2; i < p.length - 2; i += 2) {
+      c.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 2]) / 2, (p[i + 1] + p[i + 3]) / 2);
+    }
+    c.lineTo(p[p.length - 2], p[p.length - 1]);
+  }
+  c.stroke();
+  c.restore();
+}
+
+function drawStrokes(c, strokes) { for (const st of strokes) drawStroke(c, st, false); }
+
+function distToSeg(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+  t = clamp(t, 0, 1);
+  const x = ax + t * dx - px, y = ay + t * dy - py;
+  return Math.sqrt(x * x + y * y);
+}
+
+function strokeHit(st, x, y, r) {
+  const p = st.pts, rr = r + st.w / 2;
+  if (p.length === 2) return Math.hypot(p[0] - x, p[1] - y) <= rr;
+  for (let i = 0; i < p.length - 2; i += 2) {
+    if (distToSeg(x, y, p[i], p[i + 1], p[i + 2], p[i + 3]) <= rr) return true;
+  }
+  return false;
+}
+
+/* ------------------------------------------------------------------ Pane */
+class Pane {
+  constructor(el, i) {
+    this.el = el; this.i = i;
+    this.base = $('.base', el); this.live = $('.live', el);
+    this.bctx = this.base.getContext('2d');
+    this.lctx = this.live.getContext('2d');
+    this.cap = null;
+    this.s = 1; this.tx = 0; this.ty = 0; this.fitted = true;
+    this.w = 0; this.h = 0; this.dpr = 1;
+    this.touches = new Map();   // pointerId -> [x, y] (finger gestures)
+    this.ink = null;            // { id, stroke? , erased? }
+    this.penDown = false;
+    this.gest = null;
+    this.tapStart = null;
+    this.lastTap = null;
+    this.eraserAt = null;
+    this.raf = 0;
+    this.rect = null;
+    this.bind();
+    new ResizeObserver(() => this.resize()).observe(el);
+  }
+
+  /* ----- geometry */
+  resize() {
+    const r = this.el.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const ow = this.w, oh = this.h;
+    this.w = r.width; this.h = r.height;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (const c of [this.base, this.live]) {
+      c.width = Math.round(this.w * this.dpr);
+      c.height = Math.round(this.h * this.dpr);
+    }
+    if (this.cap) {
+      if (this.fitted || !ow) this.fit();
+      else { this.tx += (this.w - ow) / 2; this.ty += (this.h - oh) / 2; }
+    }
+    this.render();
+  }
+  fitScale() {
+    const pad = 8;
+    return Math.min((this.w - pad * 2) / this.cap.w, (this.h - pad * 2) / this.cap.h);
+  }
+  fit() {
+    if (!this.cap || !this.w) return;
+    const s = this.fitScale();
+    this.s = s;
+    this.tx = (this.w - this.cap.w * s) / 2;
+    this.ty = (this.h - this.cap.h * s) / 2;
+    this.fitted = true;
+  }
+  zoomAt(x, y, ns) {
+    const f = this.fitScale();
+    ns = clamp(ns, f * 0.5, f * 12);
+    const ix = (x - this.tx) / this.s, iy = (y - this.ty) / this.s;
+    this.s = ns;
+    this.tx = x - ix * ns;
+    this.ty = y - iy * ns;
+    this.fitted = false;
+  }
+  toImg(x, y) { return [(x - this.tx) / this.s, (y - this.ty) / this.s]; }
+  local(e) {
+    const r = this.rect || this.el.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+
+  /* ----- rendering */
+  show(cap) {
+    this.cancelInk();
+    this.cap = cap;
+    this.el.classList.toggle('has', !!cap);
+    this.fit();
+    this.render();
+  }
+  requestRender() {
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => { this.raf = 0; this.render(); });
+  }
+  render() {
+    const c = this.bctx, d = this.dpr;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, this.base.width, this.base.height);
+    if (this.cap) {
+      c.setTransform(d * this.s, 0, 0, d * this.s, d * this.tx, d * this.ty);
+      c.imageSmoothingEnabled = true;
+      c.imageSmoothingQuality = 'high';
+      c.fillStyle = '#fff';
+      c.fillRect(0, 0, this.cap.w, this.cap.h);
+      c.drawImage(this.cap.img, 0, 0, this.cap.w, this.cap.h);
+      drawStrokes(c, this.cap.strokes);
+    }
+    this.renderLive();
+  }
+  renderLive() {
+    const c = this.lctx, d = this.dpr;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, this.live.width, this.live.height);
+    if (this.ink && this.ink.stroke) {
+      c.setTransform(d * this.s, 0, 0, d * this.s, d * this.tx, d * this.ty);
+      drawStroke(c, this.ink.stroke, true);
+    }
+    if (this.eraserAt) {
+      c.setTransform(d, 0, 0, d, 0, 0);
+      c.beginPath();
+      c.arc(this.eraserAt[0], this.eraserAt[1], ERASER_R, 0, Math.PI * 2);
+      c.lineWidth = 2; c.strokeStyle = 'rgba(0,0,0,.6)'; c.stroke();
+      c.lineWidth = 1; c.strokeStyle = 'rgba(255,255,255,.9)'; c.stroke();
+    }
+  }
+
+  /* ----- input */
+  bind() {
+    const el = this.el;
+    el.addEventListener('pointerdown', e => this.down(e));
+    el.addEventListener('pointermove', e => this.move(e));
+    el.addEventListener('pointerup', e => this.up(e, false));
+    el.addEventListener('pointercancel', e => this.up(e, true));
+    el.addEventListener('wheel', e => this.wheel(e), { passive: false });
+    // stop iOS scroll, magnifier and callouts on the drawing surface
+    el.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+    el.addEventListener('contextmenu', e => e.preventDefault());
+  }
+
+  down(e) {
+    setActive(this.i);
+    if (!this.cap) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    this.rect = this.el.getBoundingClientRect();
+    try { this.el.setPointerCapture(e.pointerId); } catch (_) {}
+
+    if (e.pointerType === 'touch') {
+      if (this.penDown) return;                       // palm rejection while Pencil is down
+      this.touches.set(e.pointerId, this.local(e));
+      if (S.fingerDraws && this.touches.size === 1 && !this.ink) {
+        this.startInk(e, true);
+        return;
+      }
+      if (this.ink && this.ink.touch) this.cancelInk(); // 2nd finger: it's a pinch, not a stroke
+      this.tapStart = this.touches.size === 1
+        ? { t: performance.now(), p: this.local(e) } : null;
+      this.beginGesture();
+      return;
+    }
+
+    // Pencil or mouse: always ink
+    this.penDown = true;
+    this.touches.clear(); this.gest = null; this.tapStart = null;
+    this.startInk(e, false);
+  }
+
+  move(e) {
+    if (this.ink && e.pointerId === this.ink.id) {
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+      for (const ev of (evs.length ? evs : [e])) this.addInk(ev);
+      if (this.ink.erased !== undefined) { this.eraserAt = this.local(e); this.requestRender(); }
+      else this.renderLiveSoon();
+      return;
+    }
+    if (this.touches.has(e.pointerId)) {
+      const p = this.local(e);
+      this.touches.set(e.pointerId, p);
+      if (this.tapStart && Math.hypot(p[0] - this.tapStart.p[0], p[1] - this.tapStart.p[1]) > 12) this.tapStart = null;
+      this.updateGesture();
+    }
+  }
+
+  up(e, cancelled) {
+    if (this.ink && e.pointerId === this.ink.id) {
+      if (cancelled) this.cancelInk(); else this.finishInk();
+      this.touches.delete(e.pointerId);
+      if (e.pointerType !== 'touch') this.penDown = false;
+      return;
+    }
+    if (e.pointerType !== 'touch') this.penDown = false;
+    if (!this.touches.has(e.pointerId)) return;
+    this.touches.delete(e.pointerId);
+    if (!cancelled && this.tapStart && this.touches.size === 0 &&
+        performance.now() - this.tapStart.t < 300) {
+      this.tap(this.tapStart.p);
+    }
+    this.tapStart = null;
+    this.beginGesture();
+  }
+
+  tap(p) {
+    const now = performance.now();
+    if (this.lastTap && now - this.lastTap.t < 350 &&
+        Math.hypot(p[0] - this.lastTap.p[0], p[1] - this.lastTap.p[1]) < 40) {
+      this.lastTap = null;
+      if (this.fitted) this.zoomAt(p[0], p[1], this.s * 2.5);
+      else this.fit();
+      this.render();
+      return;
+    }
+    this.lastTap = { t: now, p };
+  }
+
+  centroid() {
+    let x = 0, y = 0;
+    for (const [px, py] of this.touches.values()) { x += px; y += py; }
+    const n = this.touches.size;
+    return [x / n, y / n];
+  }
+  spread() {
+    const pts = [...this.touches.values()];
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
+  }
+  beginGesture() {
+    if (!this.touches.size) { this.gest = null; return; }
+    const [cx, cy] = this.centroid();
+    this.gest = { s: this.s, tx: this.tx, ty: this.ty, cx, cy, d: this.spread() };
+  }
+  updateGesture() {
+    const g = this.gest;
+    if (!g) return;
+    const [cx, cy] = this.centroid();
+    let ns = g.s;
+    if (this.touches.size >= 2 && g.d > 10) {
+      const f = this.fitScale();
+      ns = clamp(g.s * (this.spread() / g.d), f * 0.5, f * 12);
+    }
+    const ix = (g.cx - g.tx) / g.s, iy = (g.cy - g.ty) / g.s;
+    this.s = ns;
+    this.tx = cx - ix * ns;
+    this.ty = cy - iy * ns;
+    this.fitted = false;
+    this.requestRender();
+  }
+
+  wheel(e) {
+    if (!this.cap) return;
+    e.preventDefault();
+    this.rect = this.el.getBoundingClientRect();
+    const [x, y] = this.local(e);
+    if (e.ctrlKey || e.metaKey) {
+      this.zoomAt(x, y, this.s * Math.exp(-e.deltaY * 0.01));
+    } else {
+      this.tx -= e.deltaX; this.ty -= e.deltaY; this.fitted = false;
+    }
+    this.requestRender();
+  }
+
+  /* ----- ink */
+  startInk(e, touch) {
+    const [x, y] = this.toImg(...this.local(e));
+    if (S.tool === 'eraser') {
+      this.ink = { id: e.pointerId, touch, erased: [] };
+      this.eraserAt = this.local(e);
+      this.eraseAt(x, y);
+      this.requestRender();
+      return;
+    }
+    const hl = S.tool === 'hl';
+    const w = (SIZES[S.sizeIdx] * (hl ? HL_FACTOR : 1)) / this.s;
+    this.ink = { id: e.pointerId, touch, stroke: { pts: [x, y], color: hl ? HL_COLOR : S.color, w, hl } };
+    this.renderLiveSoon();
+  }
+  addInk(e) {
+    const [x, y] = this.toImg(...this.local(e));
+    if (this.ink.erased) { this.eraseAt(x, y); return; }
+    const p = this.ink.stroke.pts;
+    const lx = p[p.length - 2], ly = p[p.length - 1];
+    if (Math.hypot(x - lx, y - ly) * this.s < 1) return;
+    p.push(x, y);
+  }
+  eraseAt(x, y) {
+    const strokes = this.cap.strokes;
+    const r = ERASER_R / this.s;
+    let hit = false;
+    for (let i = strokes.length - 1; i >= 0; i--) {
+      if (strokeHit(strokes[i], x, y, r)) {
+        this.ink.erased.push({ stroke: strokes[i], index: i });
+        strokes.splice(i, 1);
+        hit = true;
+      }
+    }
+    if (hit) capsShownIn(this.cap).forEach(p => p !== this && p.requestRender());
+  }
+  finishInk() {
+    const ink = this.ink;
+    this.ink = null;
+    this.eraserAt = null;
+    if (!ink || !this.cap) { this.render(); return; }
+    if (ink.erased) {
+      if (ink.erased.length) this.cap.undo.push({ t: 'erase', items: ink.erased });
+    } else {
+      this.cap.strokes.push(ink.stroke);
+      this.cap.undo.push({ t: 'add', stroke: ink.stroke });
+    }
+    renderCap(this.cap);
+    this.render();
+    updateButtons();
+  }
+  cancelInk() {
+    if (!this.ink) return;
+    const ink = this.ink;
+    this.ink = null;
+    this.eraserAt = null;
+    if (ink.erased && ink.erased.length && this.cap) {
+      // put erased strokes back
+      ink.erased.slice().reverse().forEach(({ stroke, index }) => this.cap.strokes.splice(index, 0, stroke));
+      renderCap(this.cap);
+    }
+    this.render();
+  }
+  renderLiveSoon() {
+    if (this.liveRaf) return;
+    this.liveRaf = requestAnimationFrame(() => { this.liveRaf = 0; this.renderLive(); });
+  }
+}
+
+const panes = $$('.pane').map((el, i) => new Pane(el, i));
+const activePane = () => panes[S.split ? S.active : 0];
+
+function setActive(i) {
+  if (!S.split) i = 0;
+  if (S.active === i) return;
+  S.active = i;
+  panes.forEach(p => p.el.classList.toggle('active', p.i === i));
+  renderTray();
+  updateButtons();
+}
+
+function showInActive(cap) {
+  activePane().show(cap);
+  renderTray();
+  updateButtons();
+}
+
+/* ------------------------------------------------------------------ tray */
+function renderTray() {
+  const box = $('#thumbs');
+  box.textContent = '';
+  if (!S.captures.length) {
+    const d = document.createElement('div');
+    d.className = 'tray-empty';
+    d.textContent = 'Photos you take this class show up here.';
+    box.append(d);
+    return;
+  }
+  const cur = activePane().cap;
+  for (const cap of S.captures) {
+    const b = document.createElement('button');
+    b.className = 'thumb';
+    if (capsShownIn(cap).length) b.classList.add('shown');
+    if (cap === cur) b.classList.add('current');
+    const img = document.createElement('img');
+    img.src = cap.thumb;
+    const n = document.createElement('span');
+    n.className = 'num'; n.textContent = cap.num;
+    const del = document.createElement('span');
+    del.className = 'del'; del.textContent = '×'; del.setAttribute('role', 'button');
+    b.append(img, n, del);
+    b.addEventListener('click', e => {
+      if (e.target === del) { deleteCapture(cap); return; }
+      showInActive(cap);
+    });
+    box.append(b);
+  }
+  const curEl = $('.thumb.current', box);
+  if (curEl) curEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function deleteCapture(cap) {
+  if (cap.strokes.length && !confirm('Remove this photo and its markings?')) return;
+  const idx = S.captures.indexOf(cap);
+  if (idx < 0) return;
+  S.captures.splice(idx, 1);
+  URL.revokeObjectURL(cap.url);
+  for (const p of capsShownIn(cap)) {
+    const other = panes.find(q => q !== p)?.cap;
+    const next = [...S.captures].reverse().find(c => c !== other) || null;
+    p.show(S.split ? null : next);
+  }
+  renderTray();
+  updateButtons();
+}
+
+/* ----------------------------------------------------------------- tools */
+function updateToolUi() {
+  $$('.swatch').forEach(b => b.classList.toggle('on', S.tool === 'pen' && b.dataset.color === S.color));
+  $$('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === S.tool));
+  const dot = $('#sizeDot');
+  dot.style.setProperty('--d', (SIZES[S.sizeIdx] * 1.6 + 2) + 'px');
+  dot.style.setProperty('--pen', S.tool === 'hl' ? HL_COLOR : S.tool === 'eraser' ? '#fff' : S.color);
+  $('#fingerLabel').textContent = S.fingerDraws ? 'Finger: draw' : 'Finger: move';
+  $('[data-act="finger"]').classList.toggle('on', S.fingerDraws);
+  $('[data-act="split"]').classList.toggle('on', S.split);
+}
+
+function updateButtons() {
+  const cap = activePane().cap;
+  $('[data-act="undo"]').disabled = !(cap && cap.undo.length);
+  $('[data-act="clearInk"]').disabled = !(cap && cap.strokes.length);
+  $('[data-act="rotate"]').disabled = !cap;
+  $('[data-act="fit"]').disabled = !cap;
+  $('[data-act="save"]').disabled = !panes.some(p => p.cap && (S.split || p.i === 0));
+}
+
+function undo() {
+  const cap = activePane().cap;
+  if (!cap || !cap.undo.length) return;
+  const a = cap.undo.pop();
+  if (a.t === 'add') {
+    const i = cap.strokes.lastIndexOf(a.stroke);
+    if (i >= 0) cap.strokes.splice(i, 1);
+  } else if (a.t === 'erase') {
+    a.items.slice().reverse().forEach(({ stroke, index }) => cap.strokes.splice(index, 0, stroke));
+  } else if (a.t === 'clear') {
+    cap.strokes = a.strokes;
+  }
+  renderCap(cap);
+  updateButtons();
+}
+
+function clearInk() {
+  const cap = activePane().cap;
+  if (!cap || !cap.strokes.length) return;
+  cap.undo.push({ t: 'clear', strokes: cap.strokes });
+  cap.strokes = [];
+  renderCap(cap);
+  updateButtons();
+  toast('Ink cleared. Undo brings it back.');
+}
+
+async function rotate() {
+  const cap = activePane().cap;
+  if (!cap) return;
+  const { w, h } = cap;
+  const c = document.createElement('canvas');
+  c.width = h; c.height = w;
+  const x = c.getContext('2d');
+  x.translate(h, 0);
+  x.rotate(Math.PI / 2);
+  x.drawImage(cap.img, 0, 0, w, h);
+  const blob = await canvasToBlob(c);
+  freeCanvas(c);
+  const { img, url } = await loadImg(blob);
+  // move every stroke (including ones only in undo history) to the rotated frame
+  const all = new Set(cap.strokes);
+  for (const a of cap.undo) {
+    if (a.stroke) all.add(a.stroke);
+    if (a.items) a.items.forEach(it => all.add(it.stroke));
+    if (a.strokes) a.strokes.forEach(s => all.add(s));
+  }
+  for (const st of all) {
+    const p = st.pts;
+    for (let i = 0; i < p.length; i += 2) {
+      const ox = p[i], oy = p[i + 1];
+      p[i] = h - oy; p[i + 1] = ox;
+    }
+  }
+  URL.revokeObjectURL(cap.url);
+  Object.assign(cap, { img, url, w: h, h: w, thumb: makeThumb(img, h, w) });
+  capsShownIn(cap).forEach(p => { p.fit(); p.render(); });
+  renderTray();
+}
+
+function toggleSplit() {
+  S.split = !S.split;
+  $('#stage').classList.toggle('split', S.split);
+  if (S.split) {
+    const left = panes[0].cap;
+    if (!panes[1].cap) {
+      const other = [...S.captures].reverse().find(c => c !== left) || null;
+      panes[1].show(other);
+    }
+    S.active = -1;
+    setActive(other1Empty() ? 1 : 0);
+  } else {
+    if (S.active === 1 && panes[1].cap) panes[0].show(panes[1].cap);
+    panes[1].show(null);
+    S.active = -1;
+    setActive(0);
+  }
+  updateToolUi();
+  renderTray();
+  updateButtons();
+}
+function other1Empty() { return !panes[1].cap; }
+
+function newClass() {
+  if (S.captures.length && !confirm('Clear all photos and start fresh?\n\nAnything you have not saved will be gone.')) return;
+  S.captures.forEach(c => URL.revokeObjectURL(c.url));
+  S.captures = [];
+  S.nextNum = 1;
+  panes.forEach(p => p.show(null));
+  renderTray();
+  updateButtons();
+}
+
+function setUiHidden(hidden) {
+  document.body.classList.toggle('ui-hidden', hidden);
+}
+
+/* ---------------------------------------------------------------- camera */
+const Cam = {
+  stream: null,
+  stopTimer: 0,
+  burstCount: 0,
+  burstLast: null,
+
+  async open() {
+    clearTimeout(this.stopTimer);
+    $('#camera').hidden = false;
+    $('#camError').hidden = true;
+    this.burstCount = 0; this.burstLast = null;
+    this.updateLast();
+    const v = $('#camVideo');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      this.fail('A live camera needs this page to be opened from its https:// web address.');
+      return;
+    }
+    try {
+      if (!this.stream || !this.stream.active) {
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 4032 }, height: { ideal: 3024 } },
+        });
+      }
+      if (v.srcObject !== this.stream) v.srcObject = this.stream;
+      await v.play().catch(() => {});
+    } catch (err) {
+      const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+      this.fail(denied
+        ? 'Camera access was blocked. On the iPad go to Settings → Safari → Camera and choose Allow (or Ask), then try again.'
+        : 'The camera could not start (' + (err && err.name || 'error') + ').');
+    }
+  },
+
+  fail(msg) {
+    $('#camErrorMsg').textContent = msg;
+    $('#camError').hidden = false;
+  },
+
+  close(showLast = true) {
+    $('#camera').hidden = true;
+    if (showLast && this.burstLast) showInActive(this.burstLast);
+    this.burstLast = null;
+    // keep the camera warm for a minute so the next snap is instant
+    clearTimeout(this.stopTimer);
+    this.stopTimer = setTimeout(() => this.stop(), 60000);
+  },
+
+  stop() {
+    if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+    this.stream = null;
+    $('#camVideo').srcObject = null;
+  },
+
+  async snap() {
+    const v = $('#camVideo');
+    if (!v.videoWidth) return;
+    const f = $('#flash');
+    f.classList.add('go');
+    requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('go')));
+    const cap = await addCapture(v, v.videoWidth, v.videoHeight);
+    if ($('#burst').checked) {
+      this.burstCount++;
+      this.burstLast = cap;
+      this.updateLast();
+      renderTray();
+    } else {
+      this.burstLast = null;
+      this.close(false);
+      showInActive(cap);
+    }
+  },
+
+  updateLast() {
+    const box = $('#camLast');
+    box.hidden = !this.burstLast;
+    if (this.burstLast) {
+      $('img', box).src = this.burstLast.thumb;
+      $('span', box).textContent = this.burstCount;
+    }
+  },
+};
+
+/* ------------------------------------------------------------------ save */
+function capCanvas(cap, scale = 1) {
+  const c = document.createElement('canvas');
+  c.width = Math.round(cap.w * scale); c.height = Math.round(cap.h * scale);
+  const x = c.getContext('2d');
+  x.scale(scale, scale);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, cap.w, cap.h);
+  x.drawImage(cap.img, 0, 0, cap.w, cap.h);
+  drawStrokes(x, cap.strokes);
+  return c;
+}
+
+function sideBySideCanvas(a, b) {
+  let H = Math.min(Math.max(a.h, b.h), 2400);
+  let wa = a.w * H / a.h, wb = b.w * H / b.h;
+  let gap = Math.round(H * 0.02);
+  // stay under iOS canvas size limits
+  const area = (wa + wb + gap) * H;
+  if (area > 16e6) {
+    const k = Math.sqrt(16e6 / area);
+    H *= k; wa *= k; wb *= k; gap *= k;
+  }
+  const c = document.createElement('canvas');
+  c.width = Math.round(wa + wb + gap); c.height = Math.round(H);
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  for (const [cap, ox] of [[a, 0], [b, wa + gap]]) {
+    x.save();
+    x.translate(ox, 0);
+    x.scale(H / cap.h, H / cap.h);
+    x.drawImage(cap.img, 0, 0, cap.w, cap.h);
+    drawStrokes(x, cap.strokes);
+    x.restore();
+  }
+  return c;
+}
+
+const Save = {
+  file: null,
+  previewUrl: null,
+
+  open() {
+    const vis = panes.filter(p => p.cap && (S.split || p.i === 0));
+    if (!vis.length) { toast('Nothing to save yet'); return; }
+    this.reset();
+    $('#saveSheet').hidden = false;
+    const choices = $('#saveChoices');
+    choices.textContent = '';
+    if (S.split && vis.length === 2) {
+      const opts = [
+        ['Left photo', () => capCanvas(panes[0].cap)],
+        ['Right photo', () => capCanvas(panes[1].cap)],
+        ['Both, side by side', () => sideBySideCanvas(panes[0].cap, panes[1].cap)],
+      ];
+      for (const [label, make] of opts) {
+        const b = document.createElement('button');
+        b.className = 'btn'; b.textContent = label;
+        b.onclick = () => this.prepare(make);
+        choices.append(b);
+      }
+    } else {
+      this.prepare(() => capCanvas(vis[0].cap));
+    }
+  },
+
+  async prepare(make) {
+    $$('#saveChoices .btn').forEach(b => (b.disabled = true));
+    try {
+      const c = make();
+      const blob = await canvasToBlob(c, 'image/jpeg', 0.92);
+      freeCanvas(c);
+      const d = new Date();
+      const stamp = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
+        String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + '.' +
+        String(d.getMinutes()).padStart(2, '0') + '.' + String(d.getSeconds()).padStart(2, '0');
+      this.file = new File([blob], 'BoardCam ' + stamp + '.jpg', { type: 'image/jpeg' });
+      if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+      this.previewUrl = URL.createObjectURL(blob);
+      $('#savePreview').src = this.previewUrl;
+      $('#saveChoices').hidden = true;
+      $('#saveReady').hidden = false;
+    } catch (e) {
+      toast('Could not make the image');
+      $$('#saveChoices .btn').forEach(b => (b.disabled = false));
+    }
+  },
+
+  async share() {
+    if (!this.file) return;
+    const files = [this.file];
+    if (navigator.canShare && navigator.canShare({ files })) {
+      try {
+        await navigator.share({ files });
+        this.close();
+        return;
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+      }
+    }
+    const a = document.createElement('a');
+    a.href = this.previewUrl;
+    a.download = this.file.name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    this.close();
+  },
+
+  reset() {
+    this.file = null;
+    $('#saveChoices').hidden = false;
+    $('#saveReady').hidden = true;
+    $('#savePreview').removeAttribute('src');
+  },
+
+  close() {
+    $('#saveSheet').hidden = true;
+    this.reset();
+    if (this.previewUrl) { URL.revokeObjectURL(this.previewUrl); this.previewUrl = null; }
+  },
+};
+
+/* ----------------------------------------------------------------- wiring */
+$('#toolbar').addEventListener('click', e => {
+  const sw = e.target.closest('.swatch');
+  if (sw) { S.tool = 'pen'; S.color = sw.dataset.color; updateToolUi(); return; }
+  const tool = e.target.closest('[data-tool]');
+  if (tool) {
+    S.tool = S.tool === tool.dataset.tool ? 'pen' : tool.dataset.tool;
+    updateToolUi();
+    return;
+  }
+  const act = e.target.closest('[data-act]');
+  if (!act || act.disabled) return;
+  switch (act.dataset.act) {
+    case 'camera': Cam.open(); break;
+    case 'import': $('#fileImport').click(); break;
+    case 'size': S.sizeIdx = (S.sizeIdx + 1) % SIZES.length; updateToolUi(); break;
+    case 'undo': undo(); break;
+    case 'clearInk': clearInk(); break;
+    case 'rotate': rotate(); break;
+    case 'fit': { const p = activePane(); p.fit(); p.render(); break; }
+    case 'split': toggleSplit(); break;
+    case 'finger':
+      S.fingerDraws = !S.fingerDraws;
+      updateToolUi();
+      toast(S.fingerDraws ? 'Finger now draws. Use two fingers to move and zoom.' : 'Finger now moves and zooms. Draw with Apple Pencil.', 2600);
+      break;
+    case 'save': Save.open(); break;
+    case 'hideUi': setUiHidden(true); break;
+    case 'newClass': newClass(); break;
+  }
+});
+
+$('#showUi').addEventListener('click', () => setUiHidden(false));
+
+$('#fileImport').addEventListener('change', async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  await importFiles(files);
+});
+$('#fileCapture').addEventListener('change', async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  Cam.close(false);
+  await importFiles(files);
+});
+
+$('#shutter').addEventListener('click', () => Cam.snap());
+$('#camClose').addEventListener('click', () => Cam.close(true));
+$('#camImport').addEventListener('click', () => { Cam.close(true); $('#fileImport').click(); });
+$('#camFallback').addEventListener('click', () => $('#fileCapture').click());
+
+$('#saveShare').addEventListener('click', () => Save.share());
+$('#saveCancel').addEventListener('click', () => Save.close());
+
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  if (e.key === 'Escape') {
+    if (!$('#saveSheet').hidden) Save.close();
+    else if (!$('#camera').hidden) Cam.close(true);
+    else setUiHidden(false);
+  }
+  if (e.key === ' ' && !$('#camera').hidden) { e.preventDefault(); Cam.snap(); }
+});
+
+// no page-level pinch zoom or double-tap zoom on iOS
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault());
+
+// keep the screen awake while presenting
+let wakeLock = null;
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator && document.visibilityState === 'visible' && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    }
+  } catch (_) {}
+}
+document.addEventListener('visibilitychange', () => {
+  keepAwake();
+  if (document.visibilityState === 'hidden') { Cam.stop(); if (!$('#camera').hidden) Cam.close(true); }
+});
+document.addEventListener('pointerdown', keepAwake, { once: true });
+
+// offline support (only from a real web address)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+updateToolUi();
+updateButtons();
+renderTray();
+})();
