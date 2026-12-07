@@ -6,10 +6,11 @@ Snap student work on the iPad, put it on the board, and mark it up.
 
 ## Privacy
 
-Photos stay on the iPad. They are kept only in the page's memory while it is open
-and are never uploaded anywhere. This repository holds only the app's code.
-Closing the app or tapping **New class** clears them. **Save** sends the current
-photo (with your markings) to Photos or Files on the iPad.
+Photos stay on the iPad and are never uploaded anywhere. This repository holds only
+the app's code. BoardCam keeps a backup of your photos and markings in the iPad's own
+browser storage, so they are still there after the iPad locks, you switch apps, or
+you close BoardCam. **New class** erases them from the iPad. **Save** sends the
+current photo (with your markings) to Photos or Files.
 
 ## Install on the iPad
 
@@ -21,8 +22,7 @@ photo (with your markings) to Photos or Files on the iPad.
 
 | Do this | To |
 | --- | --- |
-| **Camera** → big white button | Snap a photo; it fills the screen right away |
-| **Snap several** (in the camera) | Take a few in a row, then tap **Done** |
+| **Camera** → big white button | Snap as many photos as you like, then tap **Done** to show the last one |
 | Apple Pencil | Write, circle, check |
 | One finger | Drag to move |
 | Two fingers | Pinch to zoom |

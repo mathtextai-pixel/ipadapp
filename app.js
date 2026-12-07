@@ -65,6 +65,111 @@ function makeThumb(img, w, h) {
   return u;
 }
 
+/* --------------------------------------------------------------- storage
+ * A copy of every photo and its markings is kept in this iPad's own browser
+ * storage (IndexedDB), so nothing is lost if the iPad locks or you switch apps.
+ * It never leaves the iPad. "New class" erases it.
+ */
+const DB = {
+  p: null,
+  warned: false,
+  open() {
+    if (!this.p) {
+      this.p = new Promise((res, rej) => {
+        const r = indexedDB.open('boardcam', 1);
+        r.onupgradeneeded = () => {
+          r.result.createObjectStore('captures', { keyPath: 'id' });
+          r.result.createObjectStore('meta');
+        };
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+    }
+    return this.p;
+  },
+  async run(stores, fn) {
+    try {
+      const d = await this.open();
+      return await new Promise((res, rej) => {
+        const t = d.transaction(stores, 'readwrite');
+        const out = fn(t);
+        t.oncomplete = () => res(out && out.result);
+        t.onerror = () => rej(t.error);
+        t.onabort = () => rej(t.error);
+      });
+    } catch (e) {
+      if (!this.warned) { this.warned = true; toast('Could not keep a backup on this iPad. Save anything important.', 4000); }
+      return undefined;
+    }
+  },
+  putCap(cap) {
+    return this.run('captures', t => t.objectStore('captures').put({
+      id: cap.id, num: cap.num, blob: cap.blob, w: cap.w, h: cap.h, strokes: cap.strokes,
+    }));
+  },
+  delCap(id) { return this.run('captures', t => t.objectStore('captures').delete(id)); },
+  all() { return this.run('captures', t => t.objectStore('captures').getAll()); },
+  putMeta(m) { return this.run('meta', t => t.objectStore('meta').put(m, 'state')); },
+  getMeta() { return this.run('meta', t => t.objectStore('meta').get('state')); },
+  clear() {
+    return this.run(['captures', 'meta'], t => {
+      t.objectStore('captures').clear();
+      t.objectStore('meta').clear();
+    });
+  },
+};
+
+// stroke changes are saved shortly after you lift the pen (and right away if the app is hidden)
+const pendingSaves = new Map();
+function saveCapSoon(cap) {
+  clearTimeout(pendingSaves.get(cap));
+  pendingSaves.set(cap, setTimeout(() => { pendingSaves.delete(cap); DB.putCap(cap); }, 400));
+}
+function flushSaves() {
+  for (const [cap, t] of pendingSaves) { clearTimeout(t); DB.putCap(cap); }
+  pendingSaves.clear();
+  saveMeta();
+}
+function saveMeta() {
+  DB.putMeta({
+    split: S.split,
+    active: S.active,
+    shown: panes.map(p => (p.cap ? p.cap.id : null)),
+  });
+}
+
+async function restore() {
+  const recs = await DB.all();
+  if (!recs || !recs.length) return;
+  recs.sort((a, b) => a.num - b.num);
+  for (const r of recs) {
+    try {
+      const { img, url } = await loadImg(r.blob);
+      S.captures.push({
+        id: r.id, num: r.num, blob: r.blob, img, url, w: r.w, h: r.h,
+        strokes: r.strokes || [], undo: [], thumb: makeThumb(img, r.w, r.h),
+      });
+    } catch (_) { DB.delCap(r.id); }
+  }
+  if (!S.captures.length) return;
+  S.nextNum = Math.max(S.nextNum, ...S.captures.map(c => c.num + 1));
+  const m = (await DB.getMeta()) || {};
+  const byId = id => S.captures.find(c => c.id === id) || null;
+  if (m.split) {
+    S.split = true;
+    $('#stage').classList.add('split');
+    panes[0].show(byId(m.shown && m.shown[0]));
+    panes[1].show(byId(m.shown && m.shown[1]));
+    S.active = -1;
+    setActive(m.active === 1 ? 1 : 0);
+  } else {
+    panes[0].show(byId(m.shown && m.shown[0]) || S.captures[S.captures.length - 1]);
+  }
+  updateToolUi();
+  renderTray();
+  updateButtons();
+}
+
 /* ------------------------------------------------------------- captures */
 async function addCapture(src, sw, sh) {
   const [w, h] = fitSize(sw, sh, MAX_EDGE);
@@ -76,8 +181,12 @@ async function addCapture(src, sw, sh) {
   const blob = await canvasToBlob(c);
   freeCanvas(c);
   const { img, url } = await loadImg(blob);
-  const cap = { num: S.nextNum++, img, url, w, h, strokes: [], undo: [], thumb: makeThumb(img, w, h) };
+  const cap = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    num: S.nextNum++, blob, img, url, w, h, strokes: [], undo: [], thumb: makeThumb(img, w, h),
+  };
   S.captures.push(cap);
+  DB.putCap(cap);
   return cap;
 }
 
@@ -437,6 +546,7 @@ class Pane {
       this.cap.strokes.push(ink.stroke);
       this.cap.undo.push({ t: 'add', stroke: ink.stroke });
     }
+    saveCapSoon(this.cap);
     renderCap(this.cap);
     this.render();
     updateButtons();
@@ -469,12 +579,14 @@ function setActive(i) {
   panes.forEach(p => p.el.classList.toggle('active', p.i === i));
   renderTray();
   updateButtons();
+  saveMeta();
 }
 
 function showInActive(cap) {
   activePane().show(cap);
   renderTray();
   updateButtons();
+  saveMeta();
 }
 
 /* ------------------------------------------------------------------ tray */
@@ -517,6 +629,7 @@ function deleteCapture(cap) {
   if (idx < 0) return;
   S.captures.splice(idx, 1);
   URL.revokeObjectURL(cap.url);
+  DB.delCap(cap.id);
   for (const p of capsShownIn(cap)) {
     const other = panes.find(q => q !== p)?.cap;
     const next = [...S.captures].reverse().find(c => c !== other) || null;
@@ -524,6 +637,7 @@ function deleteCapture(cap) {
   }
   renderTray();
   updateButtons();
+  saveMeta();
 }
 
 /* ----------------------------------------------------------------- tools */
@@ -559,6 +673,7 @@ function undo() {
   } else if (a.t === 'clear') {
     cap.strokes = a.strokes;
   }
+  saveCapSoon(cap);
   renderCap(cap);
   updateButtons();
 }
@@ -568,6 +683,7 @@ function clearInk() {
   if (!cap || !cap.strokes.length) return;
   cap.undo.push({ t: 'clear', strokes: cap.strokes });
   cap.strokes = [];
+  saveCapSoon(cap);
   renderCap(cap);
   updateButtons();
   toast('Ink cleared. Undo brings it back.');
@@ -601,7 +717,8 @@ async function rotate() {
     }
   }
   URL.revokeObjectURL(cap.url);
-  Object.assign(cap, { img, url, w: h, h: w, thumb: makeThumb(img, h, w) });
+  Object.assign(cap, { blob, img, url, w: h, h: w, thumb: makeThumb(img, h, w) });
+  DB.putCap(cap);
   capsShownIn(cap).forEach(p => { p.fit(); p.render(); });
   renderTray();
 }
@@ -626,11 +743,15 @@ function toggleSplit() {
   updateToolUi();
   renderTray();
   updateButtons();
+  saveMeta();
 }
 function other1Empty() { return !panes[1].cap; }
 
 function newClass() {
-  if (S.captures.length && !confirm('Clear all photos and start fresh?\n\nAnything you have not saved will be gone.')) return;
+  if (S.captures.length && !confirm('Clear all photos and start fresh?\n\nThey will be erased from this iPad. Anything you have not saved to Photos or Files will be gone.')) return;
+  pendingSaves.forEach(t => clearTimeout(t));
+  pendingSaves.clear();
+  DB.clear();
   S.captures.forEach(c => URL.revokeObjectURL(c.url));
   S.captures = [];
   S.nextNum = 1;
@@ -705,21 +826,16 @@ const Cam = {
     f.classList.add('go');
     requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('go')));
     const cap = await addCapture(v, v.videoWidth, v.videoHeight);
-    if ($('#burst').checked) {
-      this.burstCount++;
-      this.burstLast = cap;
-      this.updateLast();
-      renderTray();
-    } else {
-      this.burstLast = null;
-      this.close(false);
-      showInActive(cap);
-    }
+    this.burstCount++;
+    this.burstLast = cap;
+    this.updateLast();
+    renderTray();
   },
 
   updateLast() {
     const box = $('#camLast');
     box.hidden = !this.burstLast;
+    $('#camClose').textContent = this.burstCount ? 'Done (' + this.burstCount + ')' : 'Done';
     if (this.burstLast) {
       $('img', box).src = this.burstLast.thumb;
       $('span', box).textContent = this.burstCount;
@@ -929,8 +1045,16 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', () => {
   keepAwake();
-  if (document.visibilityState === 'hidden') { Cam.stop(); if (!$('#camera').hidden) Cam.close(true); }
+  if (document.visibilityState === 'hidden') {
+    Cam.stop();
+    if (!$('#camera').hidden) Cam.close(true);
+    flushSaves();
+  }
 });
+window.addEventListener('pagehide', flushSaves);
+
+// ask iOS not to clear our storage to free up space
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 document.addEventListener('pointerdown', keepAwake, { once: true });
 
 // offline support (only from a real web address)
@@ -941,4 +1065,5 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 updateToolUi();
 updateButtons();
 renderTray();
+restore();
 })();
