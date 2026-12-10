@@ -1,5 +1,7 @@
-/* BoardCam — snap student work, put it on the board, mark it up.
- * Photos live only in this page's memory on the iPad. Nothing is uploaded.
+/* BoardCam — run class from one screen: your slides, photos of student work,
+ * and ink on top of both. Everything stays on this iPad. Nothing is uploaded.
+ *
+ * A "page" (called cap in the code) is a slide from a PDF, a photo, or a blank page.
  */
 (() => {
 'use strict';
@@ -8,7 +10,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-const MAX_EDGE = 3200;           // longest side kept for a capture (px)
+const MAX_EDGE = 3200;           // longest side kept for a photo (px)
+const SLIDE_EDGE = 2400;         // longest side a PDF slide is drawn at (px)
 const SIZES = [3, 6, 11];        // pen width on screen (px)
 const HL_FACTOR = 6;             // highlighter width = pen width × this
 const HL_COLOR = '#ffe600';
@@ -78,10 +81,14 @@ const DB = {
   open() {
     if (!this.p) {
       this.p = new Promise((res, rej) => {
-        const r = indexedDB.open('boardcam', 1);
+        const r = indexedDB.open('boardcam', 2);
         r.onupgradeneeded = () => {
-          r.result.createObjectStore('captures', { keyPath: 'id' });
-          r.result.createObjectStore('meta');
+          const d = r.result;
+          // captures: one record per page (image + details). ink: that page's strokes, kept
+          // apart so saving a pen stroke never rewrites the image. meta: what is on screen.
+          if (!d.objectStoreNames.contains('captures')) d.createObjectStore('captures', { keyPath: 'id' });
+          if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta');
+          if (!d.objectStoreNames.contains('ink')) d.createObjectStore('ink');
         };
         r.onsuccess = () => res(r.result);
         r.onerror = () => rej(r.error);
@@ -95,7 +102,7 @@ const DB = {
       return await new Promise((res, rej) => {
         const t = d.transaction(stores, 'readwrite');
         const out = fn(t);
-        t.oncomplete = () => res(out && out.result);
+        t.oncomplete = () => res(typeof out === 'function' ? out() : out && out.result);
         t.onerror = () => rej(t.error);
         t.onabort = () => rej(t.error);
       });
@@ -106,17 +113,33 @@ const DB = {
   },
   putCap(cap) {
     return this.run('captures', t => t.objectStore('captures').put({
-      id: cap.id, num: cap.num, blob: cap.blob, w: cap.w, h: cap.h, strokes: cap.strokes,
+      id: cap.id, num: cap.num, order: cap.order, kind: cap.kind, page: cap.page,
+      blob: cap.blob, w: cap.w, h: cap.h, thumb: cap.thumb,
     }));
   },
-  delCap(id) { return this.run('captures', t => t.objectStore('captures').delete(id)); },
-  all() { return this.run('captures', t => t.objectStore('captures').getAll()); },
+  putInk(cap) { return this.run('ink', t => t.objectStore('ink').put(cap.strokes, cap.id)); },
+  delCap(id) {
+    return this.run(['captures', 'ink'], t => {
+      t.objectStore('captures').delete(id);
+      t.objectStore('ink').delete(id);
+    });
+  },
+  all() {
+    return this.run(['captures', 'ink'], t => {
+      const caps = t.objectStore('captures').getAll();
+      const keys = t.objectStore('ink').getAllKeys();
+      const inks = t.objectStore('ink').getAll();
+      return () => ({ caps: caps.result, ink: new Map(keys.result.map((k, i) => [k, inks.result[i]])) });
+    });
+  },
+  clearInk() { return this.run('ink', t => t.objectStore('ink').clear()); },
   putMeta(m) { return this.run('meta', t => t.objectStore('meta').put(m, 'state')); },
   getMeta() { return this.run('meta', t => t.objectStore('meta').get('state')); },
   clear() {
-    return this.run(['captures', 'meta'], t => {
+    return this.run(['captures', 'meta', 'ink'], t => {
       t.objectStore('captures').clear();
       t.objectStore('meta').clear();
+      t.objectStore('ink').clear();
     });
   },
 };
@@ -125,10 +148,10 @@ const DB = {
 const pendingSaves = new Map();
 function saveCapSoon(cap) {
   clearTimeout(pendingSaves.get(cap));
-  pendingSaves.set(cap, setTimeout(() => { pendingSaves.delete(cap); DB.putCap(cap); }, 400));
+  pendingSaves.set(cap, setTimeout(() => { pendingSaves.delete(cap); DB.putInk(cap); }, 400));
 }
 function flushSaves() {
-  for (const [cap, t] of pendingSaves) { clearTimeout(t); DB.putCap(cap); }
+  for (const [cap, t] of pendingSaves) { clearTimeout(t); DB.putInk(cap); }
   pendingSaves.clear();
   saveMeta();
 }
@@ -141,17 +164,27 @@ function saveMeta() {
 }
 
 async function restore() {
-  const recs = await DB.all();
-  if (!recs || !recs.length) return;
-  recs.sort((a, b) => a.num - b.num);
+  const data = await DB.all();
+  if (!data || !data.caps.length) return;
+  const recs = data.caps;
+  const pos = r => (r.order == null ? r.num : r.order);
+  recs.sort((a, b) => pos(a) - pos(b));
   for (const r of recs) {
-    try {
-      const { img, url } = await loadImg(r.blob);
-      S.captures.push({
-        id: r.id, num: r.num, blob: r.blob, img, url, w: r.w, h: r.h,
-        strokes: r.strokes || [], undo: [], thumb: makeThumb(img, r.w, r.h),
-      });
-    } catch (_) { DB.delCap(r.id); }
+    let thumb = r.thumb;
+    if (!thumb) {   // saved by an older version: make the small preview now
+      try {
+        const { img, url } = await loadImg(r.blob);
+        thumb = makeThumb(img, r.w, r.h);
+        URL.revokeObjectURL(url);
+      } catch (_) { DB.delCap(r.id); continue; }
+    }
+    const cap = makeCap({
+      id: r.id, num: r.num, order: pos(r), kind: r.kind || 'photo', page: r.page || null,
+      blob: r.blob, w: r.w, h: r.h, thumb,
+      strokes: data.ink.get(r.id) || r.strokes || [],
+    });
+    S.captures.push(cap);
+    if (r.strokes || !r.thumb) { DB.putCap(cap); DB.putInk(cap); }   // move old records to the new layout
   }
   if (!S.captures.length) return;
   S.nextNum = Math.max(S.nextNum, ...S.captures.map(c => c.num + 1));
@@ -165,45 +198,181 @@ async function restore() {
     S.active = -1;
     setActive(m.active === 1 ? 1 : 0);
   } else {
-    panes[0].show(byId(m.shown && m.shown[0]) || S.captures[S.captures.length - 1]);
+    panes[0].show(byId(m.shown && m.shown[0]) || S.captures[0]);
   }
   updateToolUi();
   renderTray();
   updateButtons();
 }
 
-/* ------------------------------------------------------------- captures */
-async function addCapture(src, sw, sh) {
-  const [w, h] = fitSize(sw, sh, MAX_EDGE);
+/* ---------------------------------------------------------------- pages */
+function makeCap(f) {
+  const cap = Object.assign({
+    kind: 'photo', page: null, strokes: [], undo: [],
+    img: null, url: null, loading: null, dead: false,
+  }, f);
+  cap.timg = new Image();        // small preview, shown until the full image is ready
+  cap.timg.src = cap.thumb;
+  return cap;
+}
+
+// Full-size images are only kept in memory for pages on screen and their neighbours,
+// so a 40-slide deck does not exhaust the iPad.
+function ensureImg(cap) {
+  if (cap.img) return Promise.resolve(cap.img);
+  if (!cap.loading) {
+    cap.loading = loadImg(cap.blob).then(({ img, url }) => {
+      cap.loading = null;
+      if (cap.dead) { URL.revokeObjectURL(url); return null; }
+      cap.img = img; cap.url = url;
+      return img;
+    }).catch(() => { cap.loading = null; return null; });
+  }
+  return cap.loading;
+}
+function releaseImg(cap) {
+  if (cap.url) URL.revokeObjectURL(cap.url);
+  cap.img = null; cap.url = null;
+}
+let trimTimer = 0;
+function scheduleTrim() {
+  clearTimeout(trimTimer);
+  trimTimer = setTimeout(() => {
+    const keep = new Set();
+    for (const p of panes) {
+      if (!p.cap) continue;
+      keep.add(p.cap);
+      for (const d of [-1, 1]) { const n = p.neighbor(d); if (n) keep.add(n); }
+    }
+    for (const cap of S.captures) if (!keep.has(cap) && !cap.loading) releaseImg(cap);
+    for (const cap of keep) ensureImg(cap);
+  }, 60);
+}
+
+// put a new page right after `after` (or at the end)
+function insertCap(cap, after) {
+  const i = after ? S.captures.indexOf(after) : -1;
+  if (i < 0) {
+    const last = S.captures[S.captures.length - 1];
+    cap.order = last ? last.order + 1 : 1;
+    S.captures.push(cap);
+    return;
+  }
+  const next = S.captures[i + 1];
+  cap.order = next ? (after.order + next.order) / 2 : after.order + 1;
+  S.captures.splice(i + 1, 0, cap);
+  if (next && (cap.order - after.order < 1e-9 || next.order - cap.order < 1e-9)) {
+    S.captures.forEach((c, k) => { c.order = k + 1; if (c !== cap) DB.putCap(c); });
+  }
+}
+
+// o: { kind, page, after, maxEdge }. `after` undefined = after the page on screen.
+async function addPage(src, sw, sh, o = {}) {
+  const [w, h] = fitSize(sw, sh, o.maxEdge || MAX_EDGE);
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const x = c.getContext('2d');
   x.imageSmoothingQuality = 'high';
+  x.fillStyle = '#fff';
+  x.fillRect(0, 0, w, h);
   x.drawImage(src, 0, 0, w, h);
   const blob = await canvasToBlob(c);
+  const thumb = makeThumb(c, w, h);
   freeCanvas(c);
-  const { img, url } = await loadImg(blob);
-  const cap = {
+  const cap = makeCap({
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-    num: S.nextNum++, blob, img, url, w, h, strokes: [], undo: [], thumb: makeThumb(img, w, h),
-  };
-  S.captures.push(cap);
+    num: S.nextNum++, kind: o.kind || 'photo', page: o.page || null, blob, w, h, thumb,
+  });
+  insertCap(cap, o.after === undefined ? activePane().cap : o.after);
   DB.putCap(cap);
   return cap;
 }
 
 async function importFiles(files) {
-  let last = null;
+  let last = null, anchor = activePane().cap;
   for (const f of files) {
     try {
       const { img, url } = await loadImg(f);
-      last = await addCapture(img, img.naturalWidth, img.naturalHeight);
+      last = anchor = await addPage(img, img.naturalWidth, img.naturalHeight, { after: anchor });
       URL.revokeObjectURL(url);
     } catch (e) {
       toast('Could not open that image');
     }
   }
   if (last) showInActive(last);
+}
+
+async function addBlank() {
+  const c = document.createElement('canvas');
+  c.width = SLIDE_EDGE; c.height = Math.round(SLIDE_EDGE * 9 / 16);
+  const cap = await addPage(c, c.width, c.height, { kind: 'blank', maxEdge: SLIDE_EDGE });
+  freeCanvas(c);
+  showInActive(cap);
+}
+
+/* ------------------------------------------------------------ PDF slides */
+let pdfjsLoading = null;
+function loadPdfjs() {
+  if (!pdfjsLoading) {
+    pdfjsLoading = import('./vendor/pdfjs/pdf.min.mjs').then(m => {
+      m.GlobalWorkerOptions.workerSrc = new URL('vendor/pdfjs/pdf.worker.min.mjs', location.href).href;
+      return m;
+    }).catch(e => { pdfjsLoading = null; throw e; });
+  }
+  return pdfjsLoading;
+}
+
+async function openPdf(file) {
+  if (S.captures.length) {
+    const pick = await choose('Open these slides?', file.name, [
+      { label: 'Start a new class with these slides', note: 'Clears the pages, photos and ink that are open now', value: 'new', primary: true },
+      { label: 'Add these slides after what is open now', value: 'add' },
+    ]);
+    if (!pick) return;
+    if (pick === 'new') clearAll();
+  }
+  busy('Opening slides…');
+  let count = 0, first = null, task = null;
+  try {
+    const pdfjs = await loadPdfjs();
+    const data = new Uint8Array(await file.arrayBuffer());
+    task = pdfjs.getDocument({
+      data,
+      standardFontDataUrl: new URL('vendor/pdfjs/standard_fonts/', location.href).href,
+    });
+    const pdf = await task.promise;
+    const c = document.createElement('canvas');
+    let anchor = S.captures[S.captures.length - 1] || null;
+    for (let n = 1; n <= pdf.numPages; n++) {
+      busy('Opening slides… ' + n + ' of ' + pdf.numPages);
+      const page = await pdf.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: SLIDE_EDGE / Math.max(base.width, base.height) });
+      c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const x = c.getContext('2d');
+      x.fillStyle = '#fff';
+      x.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: x, viewport: vp }).promise;
+      anchor = await addPage(c, c.width, c.height, { kind: 'slide', page: n, after: anchor, maxEdge: SLIDE_EDGE });
+      first = first || anchor;
+      count++;
+      page.cleanup();
+    }
+    freeCanvas(c);
+  } catch (e) {
+    console.error(e);
+    toast(count ? 'Stopped early: only ' + count + ' slides could be opened.' : 'Could not open that PDF.', 4000);
+  } finally {
+    if (task) task.destroy().catch(() => {});
+    busy(null);
+  }
+  if (first) {
+    if (S.split) toggleSplit();
+    showInActive(first);
+    toast(count + (count === 1 ? ' slide ready' : ' slides ready'));
+  }
+  renderTray();
+  updateButtons();
 }
 
 function capsShownIn(cap) { return panes.filter(p => p.cap === cap); }
@@ -385,6 +554,8 @@ class Pane {
     this.el.classList.toggle('has', !!cap);
     this.fit();
     this.render();
+    if (cap && !cap.img) ensureImg(cap).then(() => { if (this.cap === cap) this.render(); });
+    scheduleTrim();
   }
   requestRender() {
     if (this.raf) return;
@@ -400,7 +571,9 @@ class Pane {
       c.imageSmoothingQuality = 'high';
       c.fillStyle = '#fff';
       c.fillRect(0, 0, this.cap.w, this.cap.h);
-      c.drawImage(this.cap.img, 0, 0, this.cap.w, this.cap.h);
+      const t = this.cap.timg;
+      const im = this.cap.img || (t.complete && t.naturalWidth ? t : null);
+      if (im) c.drawImage(im, 0, 0, this.cap.w, this.cap.h);
       drawStrokes(c, this.cap.strokes);
     }
     this.renderLive();
@@ -798,7 +971,7 @@ function renderTray() {
   if (!S.captures.length) {
     const d = document.createElement('div');
     d.className = 'tray-empty';
-    d.textContent = 'Photos you take this class show up here.';
+    d.textContent = 'Your slides and photos show up here.';
     box.append(d);
     return;
   }
@@ -811,7 +984,9 @@ function renderTray() {
     const img = document.createElement('img');
     img.src = cap.thumb;
     const n = document.createElement('span');
-    n.className = 'num'; n.textContent = cap.num;
+    n.className = 'num';
+    if (cap.kind === 'slide') n.textContent = cap.page;
+    else { n.classList.add('photo'); n.textContent = cap.kind === 'blank' ? 'Blank' : 'Photo'; }
     const del = document.createElement('span');
     del.className = 'del'; del.textContent = '×'; del.setAttribute('role', 'button');
     b.append(img, n, del);
@@ -826,16 +1001,21 @@ function renderTray() {
 }
 
 function deleteCapture(cap) {
-  if (cap.strokes.length && !confirm('Remove this photo and its markings?')) return;
+  const what = cap.kind === 'slide' ? 'slide' : cap.kind === 'blank' ? 'page' : 'photo';
+  if ((cap.strokes.length || cap.kind === 'slide') && !confirm('Remove this ' + what + (cap.strokes.length ? ' and its markings?' : '?'))) return;
   const idx = S.captures.indexOf(cap);
   if (idx < 0) return;
   S.captures.splice(idx, 1);
-  URL.revokeObjectURL(cap.url);
+  cap.dead = true;
+  releaseImg(cap);
+  clearTimeout(pendingSaves.get(cap));
+  pendingSaves.delete(cap);
   DB.delCap(cap.id);
   for (const p of capsShownIn(cap)) {
-    const other = panes.find(q => q !== p)?.cap;
-    const next = [...S.captures].reverse().find(c => c !== other) || null;
-    p.show(S.split ? null : next);
+    const other = panes.find(q => q !== p).cap;
+    // stay in place: show the page that took this one's spot, else the one before
+    const next = [S.captures[idx], S.captures[idx - 1]].find(c => c && c !== other) || null;
+    p.show(next);
   }
   renderTray();
   updateButtons();
@@ -896,16 +1076,18 @@ function clearInk() {
 async function rotate() {
   const cap = activePane().cap;
   if (!cap) return;
+  const src = await ensureImg(cap);
+  if (!src) return;
   const { w, h } = cap;
   const c = document.createElement('canvas');
   c.width = h; c.height = w;
   const x = c.getContext('2d');
   x.translate(h, 0);
   x.rotate(Math.PI / 2);
-  x.drawImage(cap.img, 0, 0, w, h);
+  x.drawImage(src, 0, 0, w, h);
   const blob = await canvasToBlob(c);
+  const thumb = makeThumb(c, h, w);
   freeCanvas(c);
-  const { img, url } = await loadImg(blob);
   // move every stroke (including ones only in undo history) to the rotated frame
   const all = new Set(cap.strokes);
   for (const a of cap.undo) {
@@ -920,9 +1102,12 @@ async function rotate() {
       p[i] = h - oy; p[i + 1] = ox;
     }
   }
-  URL.revokeObjectURL(cap.url);
-  Object.assign(cap, { blob, img, url, w: h, h: w, thumb: makeThumb(img, h, w) });
+  releaseImg(cap);
+  Object.assign(cap, { blob, w: h, h: w, thumb });
+  cap.timg.src = thumb;
   DB.putCap(cap);
+  DB.putInk(cap);
+  await ensureImg(cap);
   capsShownIn(cap).forEach(p => { p.fit(); p.render(); });
   renderTray();
 }
@@ -951,17 +1136,76 @@ function toggleSplit() {
 }
 function other1Empty() { return !panes[1].cap; }
 
-function newClass() {
-  if (S.captures.length && !confirm('Clear all photos and start fresh?\n\nThey will be erased from this iPad. Anything you have not saved to Photos or Files will be gone.')) return;
+function clearAll() {
   pendingSaves.forEach(t => clearTimeout(t));
   pendingSaves.clear();
   DB.clear();
-  S.captures.forEach(c => URL.revokeObjectURL(c.url));
+  S.captures.forEach(c => { c.dead = true; releaseImg(c); });
   S.captures = [];
   S.nextNum = 1;
   panes.forEach(p => p.show(null));
   renderTray();
   updateButtons();
+}
+
+// next period, same deck: slides stay, photos, blank pages and all ink go
+function keepSlidesOnly() {
+  pendingSaves.forEach(t => clearTimeout(t));
+  pendingSaves.clear();
+  if (S.split) toggleSplit();
+  const slides = [];
+  for (const c of S.captures) {
+    if (c.kind === 'slide') { c.strokes = []; c.undo = []; slides.push(c); }
+    else { c.dead = true; releaseImg(c); DB.delCap(c.id); }
+  }
+  DB.clearInk();
+  S.captures = slides;
+  panes[0].show(slides[0] || null);
+  renderTray();
+  updateButtons();
+  saveMeta();
+}
+
+async function newClass() {
+  if (!S.captures.length) { toast('Nothing to clear'); return; }
+  const opts = [];
+  if (S.captures.some(c => c.kind === 'slide')) {
+    opts.push({ label: 'Keep the slides', note: 'Clears photos, blank pages and all ink', value: 'keep', primary: true });
+  }
+  opts.push({ label: 'Clear everything', value: 'all', danger: true });
+  const pick = await choose('New class',
+    'What you clear is erased from this iPad. Anything you have not saved to Photos or Files will be gone.', opts);
+  if (pick === 'all') clearAll();
+  else if (pick === 'keep') keepSlidesOnly();
+}
+
+/* ------------------------------------------------------- chooser / busy */
+function choose(title, msg, opts) {
+  return new Promise(res => {
+    $('#chTitle').textContent = title;
+    $('#chMsg').textContent = msg || '';
+    const box = $('#chBtns');
+    box.textContent = '';
+    const done = v => { $('#chooser').hidden = true; res(v); };
+    for (const o of [...opts, { label: 'Cancel', value: null }]) {
+      const b = document.createElement('button');
+      b.className = 'btn' + (o.primary ? ' primary' : '') + (o.danger ? ' danger' : '');
+      b.textContent = o.label;
+      if (o.note) { const n = document.createElement('small'); n.textContent = o.note; b.append(n); }
+      b.onclick = () => done(o.value);
+      box.append(b);
+    }
+    $('#chooser').hidden = false;
+  });
+}
+function busy(msg) {
+  $('#busy').hidden = !msg;
+  if (msg) $('#busyMsg').textContent = msg;
+}
+
+function go(dir) {
+  const n = activePane().neighbor(dir);
+  if (n) showInActive(n);
 }
 
 function setUiHidden(hidden) {
@@ -1029,7 +1273,7 @@ const Cam = {
     const f = $('#flash');
     f.classList.add('go');
     requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('go')));
-    const cap = await addCapture(v, v.videoWidth, v.videoHeight);
+    const cap = await addPage(v, v.videoWidth, v.videoHeight, { after: this.burstLast || activePane().cap });
     this.burstCount++;
     this.burstLast = cap;
     this.updateLast();
@@ -1097,8 +1341,8 @@ const Save = {
     choices.textContent = '';
     if (S.split && vis.length === 2) {
       const opts = [
-        ['Left photo', () => capCanvas(panes[0].cap)],
-        ['Right photo', () => capCanvas(panes[1].cap)],
+        ['Left side', () => capCanvas(panes[0].cap)],
+        ['Right side', () => capCanvas(panes[1].cap)],
         ['Both, side by side', () => sideBySideCanvas(panes[0].cap, panes[1].cap)],
       ];
       for (const [label, make] of opts) {
@@ -1115,6 +1359,7 @@ const Save = {
   async prepare(make) {
     $$('#saveChoices .btn').forEach(b => (b.disabled = true));
     try {
+      await Promise.all(panes.filter(p => p.cap).map(p => ensureImg(p.cap)));
       const c = make();
       const blob = await canvasToBlob(c, 'image/jpeg', 0.92);
       freeCanvas(c);
@@ -1170,20 +1415,12 @@ const Save = {
 };
 
 /* ----------------------------------------------------------------- wiring */
-$('#toolbar').addEventListener('click', e => {
-  const sw = e.target.closest('.swatch');
-  if (sw) { S.tool = 'pen'; S.color = sw.dataset.color; updateToolUi(); return; }
-  const tool = e.target.closest('[data-tool]');
-  if (tool) {
-    S.tool = S.tool === tool.dataset.tool ? 'pen' : tool.dataset.tool;
-    updateToolUi();
-    return;
-  }
-  const act = e.target.closest('[data-act]');
-  if (!act || act.disabled) return;
-  switch (act.dataset.act) {
+function doAct(name) {
+  switch (name) {
     case 'camera': Cam.open(); break;
+    case 'openPdf': $('#filePdf').click(); break;
     case 'import': $('#fileImport').click(); break;
+    case 'blank': addBlank(); break;
     case 'size': S.sizeIdx = (S.sizeIdx + 1) % SIZES.length; updateToolUi(); break;
     case 'undo': undo(); break;
     case 'clearInk': clearInk(); break;
@@ -1200,12 +1437,54 @@ $('#toolbar').addEventListener('click', e => {
       S.fingerDraws = !S.fingerDraws;
       localStorage.setItem('bc.fingerDraws', S.fingerDraws ? '1' : '0');
       updateToolUi();
-      toast(S.fingerDraws ? 'Finger now draws. Use two fingers to move and zoom.' : 'Finger now moves and zooms. Draw with Apple Pencil.', 2600);
+      toast(S.fingerDraws ? 'Finger now draws. Use two fingers to move and zoom.' : 'Finger now moves, zooms and swipes. Draw with Apple Pencil.', 2600);
       break;
     case 'save': Save.open(); break;
     case 'hideUi': setUiHidden(true); break;
     case 'newClass': newClass(); break;
   }
+}
+
+function closeMenus() { $$('.menu').forEach(m => (m.hidden = true)); }
+function openMenu(id, btn) {
+  const m = $('#' + id);
+  const wasOpen = !m.hidden;
+  closeMenus();
+  if (wasOpen) return;
+  m.hidden = false;
+  const r = btn.getBoundingClientRect();
+  m.style.top = (r.bottom + 8) + 'px';
+  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px';
+}
+
+$('#toolbar').addEventListener('click', e => {
+  const sw = e.target.closest('.swatch');
+  if (sw) { S.tool = 'pen'; S.color = sw.dataset.color; updateToolUi(); return; }
+  const tool = e.target.closest('[data-tool]');
+  if (tool) {
+    S.tool = S.tool === tool.dataset.tool ? 'pen' : tool.dataset.tool;
+    updateToolUi();
+    return;
+  }
+  const menu = e.target.closest('[data-menu]');
+  if (menu) { openMenu(menu.dataset.menu, menu); return; }
+  const act = e.target.closest('[data-act]');
+  if (act && !act.disabled) doAct(act.dataset.act);
+});
+$$('.menu').forEach(m => m.addEventListener('click', e => {
+  const act = e.target.closest('[data-act]');
+  if (!act || act.disabled) return;
+  closeMenus();
+  doAct(act.dataset.act);
+}));
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('.menu') && !e.target.closest('[data-menu]')) closeMenus();
+}, true);
+
+$('#filePdf').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) await openPdf(f);
 });
 
 $('#showUi').addEventListener('click', () => setUiHidden(false));
@@ -1237,7 +1516,11 @@ document.addEventListener('keydown', e => {
     else if (!$('#camera').hidden) Cam.close(true);
     else setUiHidden(false);
   }
-  if (e.key === ' ' && !$('#camera').hidden) { e.preventDefault(); Cam.snap(); }
+  if (e.key === ' ' && !$('#camera').hidden) { e.preventDefault(); Cam.snap(); return; }
+  // arrow keys, and the Page Up / Page Down that presentation clickers send
+  if (!$('#camera').hidden || !$('#saveSheet').hidden || !$('#chooser').hidden || !$('#busy').hidden) return;
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); go(1); }
+  if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(-1); }
 });
 
 // no page-level pinch zoom or double-tap zoom on iOS
