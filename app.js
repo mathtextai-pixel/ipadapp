@@ -23,7 +23,8 @@ const S = {
   tool: 'pen',                   // 'pen' | 'hl' | 'eraser' | 'laser'
   color: '#e53935',
   sizeIdx: 1,
-  fingerDraws: false,
+  fingerDraws: localStorage.getItem('bc.fingerDraws') === '1',
+  scribble: localStorage.getItem('bc.scribble') !== '0',   // scribble-to-erase, on by default
 };
 
 /* ---------------------------------------------------------------- utils */
@@ -244,6 +245,58 @@ function distToSeg(px, py, ax, ay, bx, by) {
   t = clamp(t, 0, 1);
   const x = ax + t * dx - px, y = ay + t * dy - py;
   return Math.sqrt(x * x + y * y);
+}
+
+/* Scribble-to-erase detection.
+ * A scribble goes back and forth many times over the same small span. We look
+ * along the stroke's main direction (and across it, for a scribble that drifts
+ * sideways over a word) and count full direction reversals.
+ */
+function reversals(pts, ux, uy) {
+  const n = pts.length / 2;
+  const proj = new Array(n);
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const v = pts[2 * i] * ux + pts[2 * i + 1] * uy;
+    proj[i] = v;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  const range = hi - lo;
+  const hyst = range * 0.4;          // each leg must cover 40% of the span
+  let dir = 0, ext = proj[0], a = proj[0], b = proj[0], rev = 0;
+  for (const v of proj) {
+    if (dir === 0) {
+      a = Math.min(a, v); b = Math.max(b, v);
+      if (v - a > hyst) { dir = 1; ext = v; } else if (b - v > hyst) { dir = -1; ext = v; }
+    } else if (dir === 1) {
+      if (v > ext) ext = v; else if (ext - v > hyst) { rev++; dir = -1; ext = v; }
+    } else {
+      if (v < ext) ext = v; else if (v - ext > hyst) { rev++; dir = 1; ext = v; }
+    }
+  }
+  return { rev, range };
+}
+
+function isScribble(pts, scale) {
+  const n = pts.length / 2;
+  if (n < 10) return false;
+  let mx = 0, my = 0;
+  for (let i = 0; i < pts.length; i += 2) { mx += pts[i]; my += pts[i + 1]; }
+  mx /= n; my /= n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (let i = 0; i < pts.length; i += 2) {
+    const dx = pts[i] - mx, dy = pts[i + 1] - my;
+    sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+  }
+  const th = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const ux = Math.cos(th), uy = Math.sin(th);
+  const main = reversals(pts, ux, uy);
+  if (main.range * scale >= 14 && main.rev >= 4) return true;
+  // sideways scribble over a word: many legs, packed tightly (not handwriting or a zigzag line)
+  const cross = reversals(pts, -uy, ux);
+  const advancePerLeg = main.range / (cross.rev + 1);
+  return cross.range * scale >= 14 && cross.rev >= 6 && advancePerLeg < cross.range * 0.3;
 }
 
 function strokeHit(st, x, y, r) {
@@ -590,6 +643,21 @@ class Pane {
     if (Math.hypot(x - lx, y - ly) * this.s < 1) return;
     p.push(x, y);
   }
+  scribbleErase(st) {
+    if (!this.cap.strokes.length || !isScribble(st.pts, this.s)) return false;
+    const p = st.pts, r = st.w / 2 + 3 / this.s;
+    const step = 4;   // test every other point (points are ≥1px apart)
+    const items = [];
+    const strokes = this.cap.strokes;
+    for (let i = strokes.length - 1; i >= 0; i--) {
+      let hit = false;
+      for (let k = 0; k < p.length && !hit; k += step) hit = strokeHit(strokes[i], p[k], p[k + 1], r);
+      if (hit) { items.push({ stroke: strokes[i], index: i }); strokes.splice(i, 1); }
+    }
+    if (!items.length) return false;
+    this.cap.undo.push({ t: 'erase', items });
+    return true;
+  }
   eraseAt(x, y) {
     const strokes = this.cap.strokes;
     const r = ERASER_R / this.s;
@@ -613,7 +681,9 @@ class Pane {
       return;
     }
     if (!ink || !this.cap) { this.render(); return; }
-    if (ink.erased) {
+    if (!ink.erased && S.scribble && !ink.stroke.hl && this.scribbleErase(ink.stroke)) {
+      // handled: the scribble removed ink and is not kept itself
+    } else if (ink.erased) {
       if (ink.erased.length) this.cap.undo.push({ t: 'erase', items: ink.erased });
     } else {
       this.cap.strokes.push(ink.stroke);
@@ -723,6 +793,8 @@ function updateToolUi() {
   dot.style.setProperty('--pen', S.tool === 'hl' ? HL_COLOR : S.tool === 'eraser' ? '#fff' : S.tool === 'laser' ? '#ff2d2d' : S.color);
   $('#fingerLabel').textContent = S.fingerDraws ? 'Finger: draw' : 'Finger: move';
   $('[data-act="finger"]').classList.toggle('on', S.fingerDraws);
+  $('#scribbleLabel').textContent = S.scribble ? 'Scribble: on' : 'Scribble: off';
+  $('[data-act="scribble"]').classList.toggle('on', S.scribble);
   $('[data-act="split"]').classList.toggle('on', S.split);
 }
 
@@ -1060,8 +1132,15 @@ $('#toolbar').addEventListener('click', e => {
     case 'rotate': rotate(); break;
     case 'fit': { const p = activePane(); p.fit(); p.render(); break; }
     case 'split': toggleSplit(); break;
+    case 'scribble':
+      S.scribble = !S.scribble;
+      localStorage.setItem('bc.scribble', S.scribble ? '1' : '0');
+      updateToolUi();
+      toast(S.scribble ? 'Scribble over ink to erase it. Undo brings it back.' : 'Scribble to erase is off.', 2600);
+      break;
     case 'finger':
       S.fingerDraws = !S.fingerDraws;
+      localStorage.setItem('bc.fingerDraws', S.fingerDraws ? '1' : '0');
       updateToolUi();
       toast(S.fingerDraws ? 'Finger now draws. Use two fingers to move and zoom.' : 'Finger now moves and zooms. Draw with Apple Pencil.', 2600);
       break;

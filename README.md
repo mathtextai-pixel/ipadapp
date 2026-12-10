@@ -30,6 +30,7 @@ current photo (with your markings) to Photos or Files.
 | **Side by side** | Show two photos; tap a side, then tap a photo in the tray to put it there |
 | **Highlight / Eraser / Size** | Highlighter, stroke eraser, pen thickness |
 | **Laser** | Point with a glowing red dot and fading trail; leaves no marks (follows Pencil hover on iPads that support it) |
+| Scribble over ink | Erases what the scribble covers (Undo brings it back). Turn off with **Scribble: on/off** |
 | **Undo / Clear ink** | Remove markings (Clear ink can be undone) |
 | **Rotate** | Turn a sideways photo |
 | **Finger: move / draw** | Let a finger draw if no Pencil is handy (two fingers still zoom) |
