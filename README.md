@@ -24,7 +24,8 @@ current photo (with your markings) to Photos or Files.
 | --- | --- |
 | **Camera** → big white button | Snap as many photos as you like, then tap **Done** to show the last one |
 | Apple Pencil | Write, circle, check |
-| One finger | Drag to move |
+| One finger, swipe left/right | Next / previous photo (when the photo is at normal size) |
+| One finger, when zoomed in | Drag to move |
 | Two fingers | Pinch to zoom |
 | Double-tap | Zoom in / back to fit |
 | **Side by side** | Show two photos; tap a side, then tap a photo in the tray to put it there |

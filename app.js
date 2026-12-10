@@ -511,6 +511,7 @@ class Pane {
 
     // Pencil or mouse: always ink
     this.penDown = true;
+    if (this.swipe) { this.tx = this.swipe.tx0; this.swipe = null; this.render(); }
     this.touches.clear(); this.gest = null; this.tapStart = null;
     this.startInk(e, false);
   }
@@ -547,6 +548,11 @@ class Pane {
     if (e.pointerType !== 'touch') this.penDown = false;
     if (!this.touches.has(e.pointerId)) return;
     this.touches.delete(e.pointerId);
+    if (this.swipe && this.touches.size === 0) {
+      const sw = this.swipe;
+      this.swipe = null;
+      this.finishSwipe(sw, cancelled);
+    }
     if (!cancelled && this.tapStart && this.touches.size === 0 &&
         performance.now() - this.tapStart.t < 300) {
       this.tap(this.tapStart.p);
@@ -581,10 +587,30 @@ class Pane {
   }
   beginGesture() {
     if (!this.touches.size) { this.gest = null; return; }
+    if (this.swipe && this.touches.size > 1) {   // a second finger turns a swipe into a pinch
+      this.tx = this.swipe.tx0;
+      this.swipe = null;
+    }
     const [cx, cy] = this.centroid();
+    // one finger on a photo at normal size: swipe to the next / previous photo
+    if (this.touches.size === 1 && this.fitted && !this.swipe && !this.anim) {
+      this.swipe = { x0: cx, tx0: this.tx, t0: performance.now(), dx: 0 };
+      this.gest = null;
+      return;
+    }
+    if (this.swipe) return;
     this.gest = { s: this.s, tx: this.tx, ty: this.ty, cx, cy, d: this.spread() };
   }
   updateGesture() {
+    if (this.swipe) {
+      const [cx] = this.centroid();
+      const sw = this.swipe;
+      sw.dx = cx - sw.x0;
+      const has = this.neighbor(sw.dx < 0 ? 1 : -1);
+      this.tx = sw.tx0 + sw.dx * (has ? 1 : 0.3);   // resist at the first/last photo
+      this.requestRender();
+      return;
+    }
     const g = this.gest;
     if (!g) return;
     const [cx, cy] = this.centroid();
@@ -599,6 +625,38 @@ class Pane {
     this.ty = cy - iy * ns;
     this.fitted = false;
     this.requestRender();
+  }
+
+  neighbor(dir) {
+    const other = S.split ? panes.find(q => q !== this).cap : null;
+    const list = S.captures.filter(c => c !== other || c === this.cap);
+    const i = list.indexOf(this.cap);
+    return i < 0 ? null : list[i + dir] || null;
+  }
+  finishSwipe(sw, cancelled) {
+    const dt = Math.max(1, performance.now() - sw.t0);
+    const v = sw.dx / dt;   // px per ms
+    const dir = sw.dx < 0 ? 1 : -1;
+    const next = this.neighbor(dir);
+    const go = !cancelled && next &&
+      (Math.abs(sw.dx) > this.w * 0.18 || (Math.abs(sw.dx) > 40 && Math.abs(v) > 0.45));
+    if (!go) { this.animateTx(this.tx, sw.tx0, 160); return; }
+    this.lastTap = null;
+    showInActive(next);
+    const target = this.tx;   // fitted position of the new photo
+    this.animateTx(target - dir * this.w * 0.5, target, 200);
+  }
+  animateTx(from, to, ms) {
+    const t0 = performance.now();
+    this.anim = true;
+    const step = () => {
+      const k = Math.min(1, (performance.now() - t0) / ms);
+      const e = 1 - Math.pow(1 - k, 3);
+      this.tx = from + (to - from) * e;
+      this.render();
+      if (k < 1) requestAnimationFrame(step); else this.anim = false;
+    };
+    step();
   }
 
   wheel(e) {
