@@ -13,13 +13,14 @@ const SIZES = [3, 6, 11];        // pen width on screen (px)
 const HL_FACTOR = 6;             // highlighter width = pen width × this
 const HL_COLOR = '#ffe600';
 const ERASER_R = 16;             // eraser radius on screen (px)
+const LASER_FADE = 650;          // how long the laser trail lingers (ms)
 
 const S = {
   captures: [],
   nextNum: 1,
   split: false,
   active: 0,
-  tool: 'pen',                   // 'pen' | 'hl' | 'eraser'
+  tool: 'pen',                   // 'pen' | 'hl' | 'eraser' | 'laser'
   color: '#e53935',
   sizeIdx: 1,
   fingerDraws: false,
@@ -273,6 +274,9 @@ class Pane {
     this.eraserAt = null;
     this.raf = 0;
     this.rect = null;
+    this.laserPts = [];         // [{x, y, t}] in screen px, never saved
+    this.laserHead = null;
+    this.laserRaf = 0;
     this.bind();
     new ResizeObserver(() => this.resize()).observe(el);
   }
@@ -363,7 +367,59 @@ class Pane {
       c.lineWidth = 2; c.strokeStyle = 'rgba(0,0,0,.6)'; c.stroke();
       c.lineWidth = 1; c.strokeStyle = 'rgba(255,255,255,.9)'; c.stroke();
     }
+    if (this.laserHead) this.drawLaser(c, d);
   }
+  drawLaser(c, d) {
+    const now = performance.now();
+    c.setTransform(d, 0, 0, d, 0, 0);
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    const pts = this.laserPts;
+    for (let i = 1; i < pts.length; i++) {
+      const a = 1 - (now - pts[i].t) / LASER_FADE;
+      if (a <= 0) continue;
+      c.strokeStyle = 'rgba(255,45,45,' + (a * 0.85).toFixed(3) + ')';
+      c.lineWidth = 2 + 6 * a;
+      c.beginPath();
+      c.moveTo(pts[i - 1].x, pts[i - 1].y);
+      c.lineTo(pts[i].x, pts[i].y);
+      c.stroke();
+    }
+    const h = this.laserHead;
+    const a = this.laserLive ? 1 : 1 - (now - h.t) / LASER_FADE;
+    if (a > 0) {
+      const g = c.createRadialGradient(h.x, h.y, 0, h.x, h.y, 22);
+      g.addColorStop(0, 'rgba(255,255,255,' + a + ')');
+      g.addColorStop(0.18, 'rgba(255,60,60,' + a + ')');
+      g.addColorStop(0.45, 'rgba(255,0,0,' + (a * 0.45) + ')');
+      g.addColorStop(1, 'rgba(255,0,0,0)');
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(h.x, h.y, 22, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+  laserAdd(e) {
+    const [x, y] = this.local(e);
+    const t = performance.now();
+    this.laserHead = { x, y, t };
+    const last = this.laserPts[this.laserPts.length - 1];
+    if (!last || Math.hypot(x - last.x, y - last.y) >= 2) this.laserPts.push({ x, y, t });
+    this.laserLoop();
+  }
+  laserLoop() {
+    if (this.laserRaf) return;
+    const tick = () => {
+      this.laserRaf = 0;
+      const now = performance.now();
+      this.laserPts = this.laserPts.filter(p => now - p.t < LASER_FADE);
+      if (this.laserHead && !this.laserLive && now - this.laserHead.t >= LASER_FADE) this.laserHead = null;
+      this.renderLive();
+      if (this.laserHead || this.laserPts.length) this.laserRaf = requestAnimationFrame(tick);
+    };
+    this.laserRaf = requestAnimationFrame(tick);
+  }
+  get laserLive() { return !!(this.ink && this.ink.laser); }
 
   /* ----- input */
   bind() {
@@ -412,6 +468,12 @@ class Pane {
       for (const ev of (evs.length ? evs : [e])) this.addInk(ev);
       if (this.ink.erased !== undefined) { this.eraserAt = this.local(e); this.requestRender(); }
       else this.renderLiveSoon();
+      return;
+    }
+    // Pencil hover (or a mouse) points the laser without touching the screen
+    if (!this.ink && S.tool === 'laser' && this.cap && e.pointerType !== 'touch') {
+      this.rect = this.el.getBoundingClientRect();
+      this.laserAdd(e);
       return;
     }
     if (this.touches.has(e.pointerId)) {
@@ -501,6 +563,11 @@ class Pane {
 
   /* ----- ink */
   startInk(e, touch) {
+    if (S.tool === 'laser') {
+      this.ink = { id: e.pointerId, touch, laser: true };
+      this.laserAdd(e);
+      return;
+    }
     const [x, y] = this.toImg(...this.local(e));
     if (S.tool === 'eraser') {
       this.ink = { id: e.pointerId, touch, erased: [] };
@@ -515,6 +582,7 @@ class Pane {
     this.renderLiveSoon();
   }
   addInk(e) {
+    if (this.ink.laser) { this.laserAdd(e); return; }
     const [x, y] = this.toImg(...this.local(e));
     if (this.ink.erased) { this.eraseAt(x, y); return; }
     const p = this.ink.stroke.pts;
@@ -539,6 +607,11 @@ class Pane {
     const ink = this.ink;
     this.ink = null;
     this.eraserAt = null;
+    if (ink && ink.laser) {
+      if (this.laserHead) this.laserHead.t = performance.now();
+      this.laserLoop();             // let the trail fade out
+      return;
+    }
     if (!ink || !this.cap) { this.render(); return; }
     if (ink.erased) {
       if (ink.erased.length) this.cap.undo.push({ t: 'erase', items: ink.erased });
@@ -556,6 +629,7 @@ class Pane {
     const ink = this.ink;
     this.ink = null;
     this.eraserAt = null;
+    if (ink.laser) { this.laserLoop(); return; }
     if (ink.erased && ink.erased.length && this.cap) {
       // put erased strokes back
       ink.erased.slice().reverse().forEach(({ stroke, index }) => this.cap.strokes.splice(index, 0, stroke));
@@ -646,7 +720,7 @@ function updateToolUi() {
   $$('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === S.tool));
   const dot = $('#sizeDot');
   dot.style.setProperty('--d', (SIZES[S.sizeIdx] * 1.6 + 2) + 'px');
-  dot.style.setProperty('--pen', S.tool === 'hl' ? HL_COLOR : S.tool === 'eraser' ? '#fff' : S.color);
+  dot.style.setProperty('--pen', S.tool === 'hl' ? HL_COLOR : S.tool === 'eraser' ? '#fff' : S.tool === 'laser' ? '#ff2d2d' : S.color);
   $('#fingerLabel').textContent = S.fingerDraws ? 'Finger: draw' : 'Finger: move';
   $('[data-act="finger"]').classList.toggle('on', S.fingerDraws);
   $('[data-act="split"]').classList.toggle('on', S.split);
