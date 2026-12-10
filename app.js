@@ -28,6 +28,7 @@ const S = {
   sizeIdx: 1,
   fingerDraws: localStorage.getItem('bc.fingerDraws') === '1',
   scribble: localStorage.getItem('bc.scribble') !== '0',   // scribble-to-erase, on by default
+  trayAuto: localStorage.getItem('bc.trayAuto') !== '0',   // page strip hides itself, on by default
 };
 
 /* ---------------------------------------------------------------- utils */
@@ -370,6 +371,7 @@ async function openPdf(file) {
     if (S.split) toggleSplit();
     showInActive(first);
     toast(count + (count === 1 ? ' slide ready' : ' slides ready'));
+    setTrayOpen(true);
   }
   renderTray();
   updateButtons();
@@ -678,6 +680,7 @@ class Pane {
   }
 
   down(e) {
+    if (S.trayAuto) setTrayOpen(false);
     setActive(this.i);
     if (!this.cap) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -1014,6 +1017,30 @@ function showInActive(cap) {
 }
 
 /* ------------------------------------------------------------------ tray */
+// ---- auto-hiding page strip
+const TRAY_LINGER = 4000;   // ms the strip stays up after you last touched it
+let trayTimer = 0;
+function setTrayOpen(open) {
+  clearTimeout(trayTimer);
+  const was = document.body.classList.contains('tray-open');
+  document.body.classList.toggle('tray-open', open);
+  if (!open) return;
+  if (!was) {   // just came up: make sure the current page is in view
+    const cur = $('.thumb.current');
+    if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+  if (S.trayAuto) trayTimer = setTimeout(() => setTrayOpen(false), TRAY_LINGER);
+}
+function applyTrayMode() {
+  document.body.classList.toggle('tray-auto', S.trayAuto);
+  setTrayOpen(true);
+}
+function updateTrayTab() {
+  const cur = activePane().cap;
+  const i = S.captures.indexOf(cur);
+  $('#trayPos').textContent = S.captures.length ? (i >= 0 ? i + 1 : '–') + ' / ' + S.captures.length : 'Pages';
+}
+
 function renderTray() {
   const box = $('#thumbs');
   box.textContent = '';
@@ -1045,6 +1072,7 @@ function renderTray() {
     });
     box.append(b);
   }
+  updateTrayTab();
   const curEl = $('.thumb.current', box);
   if (curEl) curEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -1081,6 +1109,8 @@ function updateToolUi() {
   $('#fingerLabel').textContent = S.fingerDraws ? 'Finger: draw' : 'Finger: move';
   $('[data-act="finger"]').classList.toggle('on', S.fingerDraws);
   $('#scribbleLabel').textContent = S.scribble ? 'Scribble: on' : 'Scribble: off';
+  $('#trayLabel').textContent = S.trayAuto ? 'Page strip: auto-hide' : 'Page strip: always shown';
+  $('[data-act="trayAuto"]').classList.toggle('on', S.trayAuto);
   $('[data-act="scribble"]').classList.toggle('on', S.scribble);
   $('[data-act="split"]').classList.toggle('on', S.split);
 }
@@ -1476,6 +1506,13 @@ function doAct(name) {
     case 'rotate': rotate(); break;
     case 'fit': { const p = activePane(); p.fit(); p.render(); break; }
     case 'split': toggleSplit(); break;
+    case 'trayAuto':
+      S.trayAuto = !S.trayAuto;
+      localStorage.setItem('bc.trayAuto', S.trayAuto ? '1' : '0');
+      applyTrayMode();
+      updateToolUi();
+      toast(S.trayAuto ? 'The page strip now hides itself. Tap the tab in the bottom-left corner to bring it back.' : 'The page strip now stays on screen.', 3200);
+      break;
     case 'scribble':
       S.scribble = !S.scribble;
       localStorage.setItem('bc.scribble', S.scribble ? '1' : '0');
@@ -1605,6 +1642,13 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
+$('#trayTab').addEventListener('click', () => setTrayOpen(true));
+// using the strip (tapping, scrolling) keeps it up
+for (const ev of ['pointerdown', 'pointermove']) {
+  $('#tray').addEventListener(ev, () => { if (S.trayAuto) setTrayOpen(true); }, { capture: true, passive: true });
+}
+
+applyTrayMode();
 updateToolUi();
 updateButtons();
 renderTray();

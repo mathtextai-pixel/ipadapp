@@ -37,6 +37,7 @@ sends the current page (with your markings) to Photos or Files.
 | **More → Add a blank page** | A white page to work a problem from scratch |
 | **More → Rotate this page** | Turn a sideways photo |
 | **More → Finger: move / draw** | Let a finger draw if no Pencil is handy (two fingers still zoom) |
+| Page strip | Hides itself after a few seconds or when you touch the page. Tap the **5 / 32** tab in the bottom-left corner to bring it back. **More → Page strip** keeps it always shown |
 | **Hide bars** | Show only the student work; the small button in the corner brings bars back |
 | **Save** | Save to Photos or Files (in side-by-side, save one side or both together) |
 | **More → New class** | Keep the slides and clear photos and ink (next period, same deck), or clear everything |

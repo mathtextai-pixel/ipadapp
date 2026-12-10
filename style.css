@@ -209,3 +209,22 @@ body.ui-hidden #showUi { display: flex; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .thumb .num.photo { background: var(--accent); }
+
+/* ---------- auto-hiding page strip ----------
+   In auto-hide mode the strip floats over the bottom of the page instead of taking
+   space, so the page never resizes when the strip comes and goes. */
+body.tray-auto #tray {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 4;
+  background: rgba(31,31,31,.95);
+  transform: translateY(105%); transition: transform .25s ease;
+}
+body.tray-auto.tray-open #tray { transform: none; }
+#trayTab {
+  position: fixed; z-index: 3; display: none; align-items: center; gap: 4px;
+  left: max(10px, env(safe-area-inset-left)); bottom: max(10px, env(safe-area-inset-bottom));
+  height: 34px; padding: 0 10px 0 12px; border: 0; border-radius: 17px;
+  background: rgba(40,40,40,.6); color: rgba(255,255,255,.9); font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#trayTab svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+body.tray-auto:not(.tray-open):not(.ui-hidden) #trayTab { display: flex; }
