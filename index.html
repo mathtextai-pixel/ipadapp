@@ -136,7 +136,8 @@
   <div class="card"><div class="spinner"></div><p id="busyMsg"></p></div>
 </div>
 
-<input type="file" id="filePdf" accept="application/pdf,.pdf" hidden>
+<!-- no "accept" filter: asking iOS for PDFs only can make some storage apps (Google Drive) hide their folders -->
+<input type="file" id="filePdf" hidden>
 <input type="file" id="fileCapture" accept="image/*" capture="environment" hidden>
 <input type="file" id="fileImport" accept="image/*" multiple hidden>
 <div id="toast"></div>
