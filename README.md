@@ -25,8 +25,8 @@ sends the current page (with your markings) to Photos or Files.
 | **Slides** | Open a PDF of your deck from the Files picker (Google Drive, iCloud, On My iPad). Each page becomes a slide |
 | **Camera** → big white button | Snap as many photos as you like, then tap **Done**. Photos go in right after the page you were on |
 | Apple Pencil | Write, circle, check |
-| One finger, swipe left/right | Next / previous page (when the page is at normal size). Arrow keys and presentation clickers work too |
-| One finger, when zoomed in | Drag to move |
+| One finger, swipe left/right | Next / previous page, at normal size or zoomed out. Arrow keys and presentation clickers work too |
+| One finger, when zoomed in | Drag to move. Once you are at the side edge of the page, swiping further turns the page |
 | Two fingers | Pinch to zoom |
 | Double-tap | Zoom in / back to fit |
 | **Side by side** | Show two photos; tap a side, then tap a photo in the tray to put it there |

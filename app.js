@@ -499,6 +499,9 @@ class Pane {
     this.laserPts = [];         // [{x, y, t}] in screen px, never saved
     this.laserHead = null;
     this.laserRaf = 0;
+    this.slideDx = 0;           // sideways offset while swiping between pages (screen px)
+    this.swipe = null;
+    this.anim = null;
     this.bind();
     new ResizeObserver(() => this.resize()).observe(el);
   }
@@ -550,6 +553,8 @@ class Pane {
   /* ----- rendering */
   show(cap) {
     this.cancelInk();
+    this.slideDx = 0;
+    this.anim = null;           // drop any slide still gliding
     this.cap = cap;
     this.el.classList.toggle('has', !!cap);
     this.fit();
@@ -566,17 +571,29 @@ class Pane {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.base.width, this.base.height);
     if (this.cap) {
-      c.setTransform(d * this.s, 0, 0, d * this.s, d * this.tx, d * this.ty);
-      c.imageSmoothingEnabled = true;
-      c.imageSmoothingQuality = 'high';
-      c.fillStyle = '#fff';
-      c.fillRect(0, 0, this.cap.w, this.cap.h);
-      const t = this.cap.timg;
-      const im = this.cap.img || (t.complete && t.naturalWidth ? t : null);
-      if (im) c.drawImage(im, 0, 0, this.cap.w, this.cap.h);
-      drawStrokes(c, this.cap.strokes);
+      const dx = this.slideDx;
+      this.drawPage(c, this.cap, this.s, this.tx + dx, this.ty);
+      // while swiping, the next / previous page rides in beside this one
+      const nb = dx ? this.neighbor(dx < 0 ? 1 : -1) : null;
+      if (nb) {
+        const s2 = Math.min((this.w - 16) / nb.w, (this.h - 16) / nb.h);
+        const off = dx + (dx < 0 ? this.w : -this.w);
+        this.drawPage(c, nb, s2, (this.w - nb.w * s2) / 2 + off, (this.h - nb.h * s2) / 2);
+      }
     }
     this.renderLive();
+  }
+  drawPage(c, cap, s, tx, ty) {
+    const d = this.dpr;
+    c.setTransform(d * s, 0, 0, d * s, d * tx, d * ty);
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
+    c.fillStyle = '#fff';
+    c.fillRect(0, 0, cap.w, cap.h);
+    const t = cap.timg;
+    const im = cap.img || (t.complete && t.naturalWidth ? t : null);
+    if (im) c.drawImage(im, 0, 0, cap.w, cap.h);
+    drawStrokes(c, cap.strokes);
   }
   renderLive() {
     const c = this.lctx, d = this.dpr;
@@ -684,7 +701,8 @@ class Pane {
 
     // Pencil or mouse: always ink
     this.penDown = true;
-    if (this.swipe) { this.tx = this.swipe.tx0; this.swipe = null; this.render(); }
+    this.endAnim();
+    if (this.swipe) { this.swipe = null; this.slideDx = 0; this.render(); }
     this.touches.clear(); this.gest = null; this.tapStart = null;
     this.startInk(e, false);
   }
@@ -760,19 +778,22 @@ class Pane {
   }
   beginGesture() {
     if (!this.touches.size) { this.gest = null; return; }
+    this.endAnim();                              // a new touch finishes any slide in progress
     if (this.swipe && this.touches.size > 1) {   // a second finger turns a swipe into a pinch
-      this.tx = this.swipe.tx0;
       this.swipe = null;
+      this.slideDx = 0;
     }
+    if (!this.cap) return;
     const [cx, cy] = this.centroid();
-    // one finger on a photo at normal size: swipe to the next / previous photo
-    if (this.touches.size === 1 && this.fitted && !this.swipe && !this.anim) {
-      this.swipe = { x0: cx, tx0: this.tx, t0: performance.now(), dx: 0 };
+    const one = this.touches.size === 1;
+    // one finger on a page at normal size or zoomed out: swipe to the next / previous page
+    if (one && !this.swipe && this.s <= this.fitScale() * 1.02) {
+      this.swipe = { x0: cx, t0: performance.now(), dx: 0 };
       this.gest = null;
       return;
     }
     if (this.swipe) return;
-    this.gest = { s: this.s, tx: this.tx, ty: this.ty, cx, cy, d: this.spread() };
+    this.gest = { s: this.s, tx: this.tx, ty: this.ty, cx, cy, d: this.spread(), edge: one };
   }
   updateGesture() {
     if (this.swipe) {
@@ -780,13 +801,29 @@ class Pane {
       const sw = this.swipe;
       sw.dx = cx - sw.x0;
       const has = this.neighbor(sw.dx < 0 ? 1 : -1);
-      this.tx = sw.tx0 + sw.dx * (has ? 1 : 0.3);   // resist at the first/last photo
+      this.slideDx = sw.dx * (has ? 1 : 0.3);    // resist at the first / last page
       this.requestRender();
       return;
     }
     const g = this.gest;
     if (!g) return;
     const [cx, cy] = this.centroid();
+    // zoomed in: a sideways drag that starts with the page already at that edge turns the page
+    if (g.edge && this.touches.size === 1) {
+      const dx = cx - g.cx, dy = cy - g.cy;
+      if (Math.hypot(dx, dy) > 12) {
+        g.edge = false;
+        const atEdge = dx < 0 ? g.tx + this.cap.w * g.s <= this.w + 2 : g.tx >= -2;
+        if (Math.abs(dx) > Math.abs(dy) * 1.5 && atEdge && this.neighbor(dx < 0 ? 1 : -1)) {
+          this.s = g.s; this.tx = g.tx; this.ty = g.ty;
+          this.swipe = { x0: g.cx, t0: performance.now(), dx };
+          this.gest = null;
+          this.slideDx = dx;
+          this.requestRender();
+          return;
+        }
+      }
+    }
     let ns = g.s;
     if (this.touches.size >= 2 && g.d > 10) {
       const f = this.fitScale();
@@ -813,23 +850,35 @@ class Pane {
     const next = this.neighbor(dir);
     const go = !cancelled && next &&
       (Math.abs(sw.dx) > this.w * 0.18 || (Math.abs(sw.dx) > 40 && Math.abs(v) > 0.45));
-    if (!go) { this.animateTx(this.tx, sw.tx0, 160); return; }
+    if (!go) {
+      this.animateSlide(0, 220, () => { this.slideDx = 0; this.render(); });
+      return;
+    }
     this.lastTap = null;
-    showInActive(next);
-    const target = this.tx;   // fitted position of the new photo
-    this.animateTx(target - dir * this.w * 0.5, target, 200);
+    const to = -dir * this.w;
+    const left = Math.abs(to - this.slideDx) / this.w;       // share of the way still to travel
+    this.animateSlide(to, 280 + 220 * left, () => showInActive(next));
   }
-  animateTx(from, to, ms) {
-    const t0 = performance.now();
-    this.anim = true;
+  // glide slideDx to `to`, then run done(). endAnim() jumps straight to the end.
+  animateSlide(to, ms, done) {
+    this.endAnim();
+    const from = this.slideDx, t0 = performance.now();
+    const a = this.anim = { done };
     const step = () => {
+      if (this.anim !== a) return;
       const k = Math.min(1, (performance.now() - t0) / ms);
       const e = 1 - Math.pow(1 - k, 3);
-      this.tx = from + (to - from) * e;
-      this.render();
-      if (k < 1) requestAnimationFrame(step); else this.anim = false;
+      this.slideDx = from + (to - from) * e;
+      if (k < 1) { this.render(); requestAnimationFrame(step); }
+      else this.endAnim();
     };
     step();
+  }
+  endAnim() {
+    const a = this.anim;
+    if (!a) return;
+    this.anim = null;
+    a.done();
   }
 
   wheel(e) {
