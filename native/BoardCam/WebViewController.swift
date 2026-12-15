@@ -15,6 +15,7 @@ final class WebViewController: UIViewController {
     let role: WebRole
     private var webView: WKWebView!
     private var triedCache = false
+    private var boardRegistration: Any?   // kept alive so iPadOS keeps offering us the board
 
     init(role: WebRole) {
         self.role = role
@@ -57,6 +58,23 @@ final class WebViewController: UIViewController {
         }
         webView = web
         view = web
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        requestBoard()
+    }
+
+    /// From iPadOS 27 the system only hands an external display to apps that
+    /// ask for it. Earlier versions offer it automatically.
+    private func requestBoard() {
+        guard role == .main, boardRegistration == nil else { return }
+        if #available(iOS 27.0, *) {
+            let config = UISceneConfiguration(name: "Board", sessionRole: .windowExternalDisplayNonInteractive)
+            config.delegateClass = BoardSceneDelegate.self
+            let accessory = UISceneAccessory.externalNonInteractive(sceneConfiguration: config)
+            boardRegistration = registerSceneAccessory(accessory)
+        }
     }
 
     override func viewDidLoad() {
