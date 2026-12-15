@@ -42,6 +42,12 @@ sends the current page (with your markings) to Photos or Files.
 | **Save** | Save to Photos or Files (in side-by-side, save one side or both together) |
 | **More → New class** | Keep the slides and clear photos and ink (next period, same deck), or clear everything |
 
+## Filling the whole board
+
+Mirroring an iPad to a widescreen board leaves black bars at the sides. The optional
+native app in [`native/`](native/README.md) fixes that: it sends the board a separate
+full-width picture of the current page.
+
 ## Files
 
 Plain HTML, CSS and JavaScript, with no build step. GitHub Pages serves the repository

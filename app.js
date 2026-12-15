@@ -31,6 +31,27 @@ const S = {
   trayAuto: localStorage.getItem('bc.trayAuto') !== '0',   // page strip hides itself, on by default
 };
 
+/* ----------------------------------------------------------- board link
+ * The native iPad app shows a second copy of this page on the Apple TV / board
+ * (opened with ?board=1). That copy has no controls: it just follows the main one.
+ * Messages travel through the native app, or a BroadcastChannel between browser tabs.
+ */
+const IS_BOARD = new URLSearchParams(location.search).has('board');
+const NATIVE = window.webkit && window.webkit.messageHandlers ? window.webkit.messageHandlers : null;
+const Link = (() => {
+  const native = NATIVE && NATIVE.boardLink;
+  let bc = null;
+  try { if (!native && 'BroadcastChannel' in window) bc = new BroadcastChannel('boardcam-link'); } catch (_) {}
+  const handlers = [];
+  const deliver = m => { for (const h of handlers) { try { h(m); } catch (e) { console.error(e); } } };
+  window.__boardLink = json => { try { deliver(JSON.parse(json)); } catch (_) {} };   // called by the native app
+  if (bc) bc.onmessage = e => deliver(e.data);
+  return {
+    post(m) { try { if (native) native.postMessage(JSON.stringify(m)); else if (bc) bc.postMessage(m); } catch (_) {} },
+    on(h) { handlers.push(h); },
+  };
+})();
+
 /* ---------------------------------------------------------------- utils */
 let toastTimer;
 function toast(msg, ms = 1800) {
@@ -97,6 +118,7 @@ const DB = {
     }
     return this.p;
   },
+  write(stores, fn) { return IS_BOARD ? Promise.resolve() : this.run(stores, fn); },
   async run(stores, fn) {
     try {
       const d = await this.open();
@@ -113,14 +135,14 @@ const DB = {
     }
   },
   putCap(cap) {
-    return this.run('captures', t => t.objectStore('captures').put({
+    return this.write('captures', t => t.objectStore('captures').put({
       id: cap.id, num: cap.num, order: cap.order, kind: cap.kind, page: cap.page,
       blob: cap.blob, w: cap.w, h: cap.h, thumb: cap.thumb,
     }));
   },
-  putInk(cap) { return this.run('ink', t => t.objectStore('ink').put(cap.strokes, cap.id)); },
+  putInk(cap) { return this.write('ink', t => t.objectStore('ink').put(cap.strokes, cap.id)); },
   delCap(id) {
-    return this.run(['captures', 'ink'], t => {
+    return this.write(['captures', 'ink'], t => {
       t.objectStore('captures').delete(id);
       t.objectStore('ink').delete(id);
     });
@@ -133,11 +155,11 @@ const DB = {
       return () => ({ caps: caps.result, ink: new Map(keys.result.map((k, i) => [k, inks.result[i]])) });
     });
   },
-  clearInk() { return this.run('ink', t => t.objectStore('ink').clear()); },
-  putMeta(m) { return this.run('meta', t => t.objectStore('meta').put(m, 'state')); },
+  clearInk() { return this.write('ink', t => t.objectStore('ink').clear()); },
+  putMeta(m) { return this.write('meta', t => t.objectStore('meta').put(m, 'state')); },
   getMeta() { return this.run('meta', t => t.objectStore('meta').get('state')); },
   clear() {
-    return this.run(['captures', 'meta', 'ink'], t => {
+    return this.write(['captures', 'meta', 'ink'], t => {
       t.objectStore('captures').clear();
       t.objectStore('meta').clear();
       t.objectStore('ink').clear();
@@ -285,7 +307,7 @@ async function addPage(src, sw, sh, o = {}) {
     num: S.nextNum++, kind: o.kind || 'photo', page: o.page || null, blob, w, h, thumb,
   });
   insertCap(cap, o.after === undefined ? activePane().cap : o.after);
-  DB.putCap(cap);
+  DB.putCap(cap).then(pagesChanged);
   return cap;
 }
 
@@ -523,10 +545,10 @@ class Pane {
       if (this.fitted || !ow) this.fit();
       else { this.tx += (this.w - ow) / 2; this.ty += (this.h - oh) / 2; }
     }
-    this.render();
+    if (IS_BOARD && this.remote) this.applyRemote(); else this.render();
   }
   fitScale() {
-    const pad = 8;
+    const pad = IS_BOARD ? 0 : 8;
     return Math.min((this.w - pad * 2) / this.cap.w, (this.h - pad * 2) / this.cap.h);
   }
   fit() {
@@ -584,6 +606,7 @@ class Pane {
       }
     }
     this.renderLive();
+    postState();
   }
   drawPage(c, cap, s, tx, ty) {
     const d = this.dpr;
@@ -613,6 +636,65 @@ class Pane {
       c.lineWidth = 1; c.strokeStyle = 'rgba(255,255,255,.9)'; c.stroke();
     }
     if (this.laserHead) this.drawLaser(c, d);
+    if (!IS_BOARD) this.postLive();
+  }
+
+  /* ----- board link: what this pane tells the board copy */
+  remoteState() {
+    const cap = this.cap;
+    if (!cap || !this.w) return { id: null };
+    const [cx, cy] = this.toImg(this.w / 2, this.h / 2);
+    return {
+      id: cap.id, fitted: this.fitted, z: this.s / this.fitScale(), cx, cy,
+      slide: this.slideDx / this.w, live: !!(this.ink && this.ink.stroke),
+    };
+  }
+  postLive() {   // the stroke being drawn right now, a few points at a time
+    const st = this.ink && this.ink.stroke;
+    if (!st) return;
+    const sent = this.ink.sent || 0;
+    if (st.pts.length === sent) return;
+    Link.post({ t: 'live', i: this.i, from: sent, meta: sent ? null : { color: st.color, w: st.w, hl: st.hl }, pts: st.pts.slice(sent) });
+    this.ink.sent = st.pts.length;
+  }
+  postLaser(live) {
+    const h = this.laserHead;
+    if (IS_BOARD || !h || !this.cap) return;
+    const [x, y] = this.toImg(h.x, h.y);
+    Link.post({ t: 'laser', i: this.i, x, y, live });
+    this.laserDirty = false;
+    this.laserSentAt = performance.now();
+  }
+  /* ----- board link: how the board copy follows */
+  applyRemote() {
+    const r = this.remote;
+    if (!this.cap || !this.w || !r) { this.render(); return; }
+    if (r.fitted) this.fit();
+    else {
+      this.s = this.fitScale() * r.z;
+      this.tx = this.w / 2 - r.cx * this.s;
+      this.ty = this.h / 2 - r.cy * this.s;
+      this.fitted = false;
+    }
+    this.slideDx = (r.slide || 0) * this.w;
+    if (!r.live) this.ink = null;
+    this.render();
+  }
+  remoteLiveStroke(m) {
+    if (m.meta) this.ink = { stroke: Object.assign({ pts: [] }, m.meta) };
+    const st = this.ink && this.ink.stroke;
+    if (!st || st.pts.length !== m.from) return;   // joined mid-stroke: wait for the next one
+    for (const v of m.pts) st.pts.push(v);
+    this.renderLiveSoon();
+  }
+  remoteLaser(m) {
+    if (!this.cap) return;
+    const x = m.x * this.s + this.tx, y = m.y * this.s + this.ty, t = performance.now();
+    this.remoteLive = m.live;
+    this.laserHead = { x, y, t };
+    const last = this.laserPts[this.laserPts.length - 1];
+    if (!last || Math.hypot(x - last.x, y - last.y) >= 2) this.laserPts.push({ x, y, t });
+    this.laserLoop();
   }
   drawLaser(c, d) {
     const now = performance.now();
@@ -650,6 +732,7 @@ class Pane {
     this.laserHead = { x, y, t };
     const last = this.laserPts[this.laserPts.length - 1];
     if (!last || Math.hypot(x - last.x, y - last.y) >= 2) this.laserPts.push({ x, y, t });
+    this.laserDirty = true;
     this.laserLoop();
   }
   laserLoop() {
@@ -659,15 +742,21 @@ class Pane {
       const now = performance.now();
       this.laserPts = this.laserPts.filter(p => now - p.t < LASER_FADE);
       if (this.laserHead && !this.laserLive && now - this.laserHead.t >= LASER_FADE) this.laserHead = null;
+      // keep the board's dot alive while the Pencil holds still
+      if (this.laserDirty || (this.laserLive && now - (this.laserSentAt || 0) > 150)) this.postLaser(this.laserLive);
       this.renderLive();
       if (this.laserHead || this.laserPts.length) this.laserRaf = requestAnimationFrame(tick);
     };
     this.laserRaf = requestAnimationFrame(tick);
   }
-  get laserLive() { return !!(this.ink && this.ink.laser); }
+  get laserLive() {
+    if (this.ink && this.ink.laser) return true;
+    return !!(this.remoteLive && this.laserHead && performance.now() - this.laserHead.t < 1000);
+  }
 
   /* ----- input */
   bind() {
+    if (IS_BOARD) return;   // the board copy takes no input
     const el = this.el;
     el.addEventListener('pointerdown', e => this.down(e));
     el.addEventListener('pointermove', e => this.move(e));
@@ -960,6 +1049,7 @@ class Pane {
     this.eraserAt = null;
     if (ink && ink.laser) {
       if (this.laserHead) this.laserHead.t = performance.now();
+      this.postLaser(false);
       this.laserLoop();             // let the trail fade out
       return;
     }
@@ -982,7 +1072,7 @@ class Pane {
     const ink = this.ink;
     this.ink = null;
     this.eraserAt = null;
-    if (ink.laser) { this.laserLoop(); return; }
+    if (ink.laser) { this.postLaser(false); this.laserLoop(); return; }
     if (ink.erased && ink.erased.length && this.cap) {
       // put erased strokes back
       ink.erased.slice().reverse().forEach(({ stroke, index }) => this.cap.strokes.splice(index, 0, stroke));
@@ -998,6 +1088,112 @@ class Pane {
 
 const panes = $$('.pane').map((el, i) => new Pane(el, i));
 const activePane = () => panes[S.split ? S.active : 0];
+
+/* ------------------------------------------------ board link: main side */
+function inkSig(cap) {
+  let n = 0;
+  for (const st of cap.strokes) n += st.pts.length;
+  return cap.strokes.length + ':' + n;
+}
+let lastStateJson = '';
+// Called after every redraw. Sends what is on screen; ink rides along when it changed.
+function postState() {
+  if (IS_BOARD) return;
+  const m = { t: 'state', split: S.split, panes: [] };
+  for (const p of panes) {
+    const ps = p.remoteState();
+    if (ps.id) {
+      const sig = inkSig(p.cap);
+      if (!p.sentInk || p.sentInk.id !== ps.id || p.sentInk.sig !== sig) {
+        ps.ink = p.cap.strokes;
+        p.sentInk = { id: ps.id, sig };
+      }
+    }
+    m.panes.push(ps);
+  }
+  const json = JSON.stringify(m);
+  if (json === lastStateJson) return;
+  lastStateJson = json;
+  Link.post(m);
+}
+function pagesChanged() { if (!IS_BOARD) Link.post({ t: 'pages' }); }
+
+/* ----------------------------------------------- board link: board side */
+const Board = {
+  state: null,
+  ink: new Map(),      // newest strokes per page id, as sent by the main copy
+  timer: 0,
+  loading: null,
+  again: false,
+
+  onMessage(m) {
+    if (m.t === 'state') this.apply(m);
+    else if (m.t === 'pages') { clearTimeout(this.timer); this.timer = setTimeout(() => this.reload(), 120); }
+    else if (m.t === 'live' && panes[m.i]) panes[m.i].remoteLiveStroke(m);
+    else if (m.t === 'laser' && panes[m.i]) panes[m.i].remoteLaser(m);
+  },
+
+  apply(m) {
+    this.state = m;
+    if (S.split !== m.split) {
+      S.split = m.split;
+      $('#stage').classList.toggle('split', S.split);
+    }
+    let missing = false;
+    m.panes.forEach((ps, i) => {
+      const p = panes[i];
+      if (ps.id && ps.ink) this.ink.set(ps.id, ps.ink);
+      const cap = ps.id ? S.captures.find(c => c.id === ps.id) || null : null;
+      if (ps.id && !cap) { missing = true; return; }
+      if (cap && this.ink.has(cap.id)) cap.strokes = this.ink.get(cap.id);
+      if (p.cap !== cap) {
+        p.cap = cap;
+        p.ink = null;
+        p.el.classList.toggle('has', !!cap);
+        if (cap && !cap.img) ensureImg(cap).then(() => { if (p.cap === cap) p.render(); });
+        scheduleTrim();
+      }
+      p.remote = ps;
+      p.applyRemote();
+    });
+    if (missing) this.reload();
+  },
+
+  // read the page list again from this iPad's storage (the main copy wrote it)
+  reload() {
+    if (this.loading) { this.again = true; return this.loading; }
+    this.loading = (async () => {
+      const data = await DB.all();
+      if (data) {
+        const pos = r => (r.order == null ? r.num : r.order);
+        const old = new Map(S.captures.map(c => [c.id, c]));
+        S.captures = data.caps.sort((a, b) => pos(a) - pos(b)).filter(r => r.thumb).map(r => {
+          const o = old.get(r.id);
+          if (o && o.w === r.w && o.h === r.h && o.blob.size === r.blob.size) {
+            old.delete(r.id);
+            o.order = pos(r);
+            return o;
+          }
+          return makeCap({
+            id: r.id, num: r.num, order: pos(r), kind: r.kind || 'photo', page: r.page || null,
+            blob: r.blob, w: r.w, h: r.h, thumb: r.thumb,
+            strokes: this.ink.get(r.id) || data.ink.get(r.id) || [],
+          });
+        });
+        for (const c of old.values()) { c.dead = true; releaseImg(c); }
+        for (const p of panes) if (p.cap && !S.captures.includes(p.cap)) { p.cap = null; p.el.classList.remove('has'); p.render(); }
+      }
+      this.loading = null;
+      if (this.again) { this.again = false; return this.reload(); }
+      if (this.state) {
+        const st = this.state;
+        const known = st.panes.every(ps => !ps.id || S.captures.some(c => c.id === ps.id));
+        if (known) this.apply(st);
+      }
+    })();
+    return this.loading;
+  },
+};
 
 function setActive(i) {
   if (!S.split) i = 0;
@@ -1087,7 +1283,7 @@ function deleteCapture(cap) {
   releaseImg(cap);
   clearTimeout(pendingSaves.get(cap));
   pendingSaves.delete(cap);
-  DB.delCap(cap.id);
+  DB.delCap(cap.id).then(pagesChanged);
   for (const p of capsShownIn(cap)) {
     const other = panes.find(q => q !== p).cap;
     // stay in place: show the page that took this one's spot, else the one before
@@ -1185,8 +1381,9 @@ async function rotate() {
   Object.assign(cap, { blob, w: h, h: w, thumb });
   cap.timg.src = thumb;
   DB.putCap(cap);
-  DB.putInk(cap);
+  DB.putInk(cap).then(pagesChanged);
   await ensureImg(cap);
+  panes.forEach(p => (p.sentInk = null));   // strokes moved: send them to the board again
   capsShownIn(cap).forEach(p => { p.fit(); p.render(); });
   renderTray();
 }
@@ -1218,7 +1415,7 @@ function other1Empty() { return !panes[1].cap; }
 function clearAll() {
   pendingSaves.forEach(t => clearTimeout(t));
   pendingSaves.clear();
-  DB.clear();
+  DB.clear().then(pagesChanged);
   S.captures.forEach(c => { c.dead = true; releaseImg(c); });
   S.captures = [];
   S.nextNum = 1;
@@ -1237,7 +1434,7 @@ function keepSlidesOnly() {
     if (c.kind === 'slide') { c.strokes = []; c.undo = []; slides.push(c); }
     else { c.dead = true; releaseImg(c); DB.delCap(c.id); }
   }
-  DB.clearInk();
+  DB.clearInk().then(pagesChanged);
   S.captures = slides;
   panes[0].show(slides[0] || null);
   renderTray();
@@ -1460,6 +1657,17 @@ const Save = {
 
   async share() {
     if (!this.file) return;
+    if (NATIVE && NATIVE.saveImage) {   // inside the native iPad app: use its share sheet
+      const file = this.file;
+      const data = await new Promise(res => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result).split(',')[1]);
+        r.readAsDataURL(file);
+      });
+      NATIVE.saveImage.postMessage({ name: file.name, data });
+      this.close();
+      return;
+    }
     const files = [this.file];
     if (navigator.canShare && navigator.canShare({ files })) {
       try {
@@ -1638,7 +1846,7 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 document.addEventListener('pointerdown', keepAwake, { once: true });
 
 // offline support (only from a real web address)
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+if (!IS_BOARD && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
@@ -1648,9 +1856,23 @@ for (const ev of ['pointerdown', 'pointermove']) {
   $('#tray').addEventListener(ev, () => { if (S.trayAuto) setTrayOpen(true); }, { capture: true, passive: true });
 }
 
-applyTrayMode();
-updateToolUi();
-updateButtons();
-renderTray();
-restore();
+if (IS_BOARD) {
+  document.body.classList.add('board');
+  Link.on(m => Board.onMessage(m));
+  Board.reload().then(() => Link.post({ t: 'hello' }));
+} else {
+  // a board copy just started: tell it everything again
+  Link.on(m => {
+    if (m.t !== 'hello') return;
+    panes.forEach(p => (p.sentInk = null));
+    lastStateJson = '';
+    pagesChanged();
+    postState();
+  });
+  applyTrayMode();
+  updateToolUi();
+  updateButtons();
+  renderTray();
+  restore();
+}
 })();

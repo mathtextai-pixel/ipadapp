@@ -228,3 +228,9 @@ body.tray-auto.tray-open #tray { transform: none; }
 }
 #trayTab svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 body.tray-auto:not(.tray-open):not(.ui-hidden) #trayTab { display: flex; }
+
+/* ---------- board copy (?board=1): the page and nothing else ---------- */
+body.board, body.board #stage { background: #000; }
+body.board #toolbar, body.board #tray, body.board #trayTab, body.board #showUi,
+body.board .empty, body.board #toast, body.board .menu, body.board .sheet, body.board #camera { display: none !important; }
+body.board #stage.split .pane.active::after { display: none; }
