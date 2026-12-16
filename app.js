@@ -351,9 +351,11 @@ function loadPdfjs() {
 }
 
 // `teacherFile`: an optional PDF with one page of teacher notes per slide, in the same order.
-async function openPdf(file, teacherFile) {
+// pre: warm-up parts to put ahead of the slides: [{ title, blob, key }] where blob is a PDF
+// or a picture and key (optional) is the same pages with answers, shown by Show answers.
+async function openPdf(file, teacherFile, pre) {
   if (S.captures.length) {
-    const pick = await choose('Open these slides?', file.name, [
+    const pick = await choose('Open these slides?', file ? file.name : 'Warm-up', [
       { label: 'Start a new class with these slides', note: 'Clears the pages, photos and ink that are open now', value: 'new', primary: true },
       { label: 'Add these slides after what is open now', value: 'add' },
     ]);
@@ -362,17 +364,64 @@ async function openPdf(file, teacherFile) {
   }
   busy('Opening slides…');
   let count = 0, first = null, task = null;
-  const added = [];
+  const added = [], warm = [];
+  const deck = Date.now().toString(36);
   try {
     const pdfjs = await loadPdfjs();
-    const data = new Uint8Array(await file.arrayBuffer());
-    task = pdfjs.getDocument({
-      data,
-      standardFontDataUrl: new URL('vendor/pdfjs/standard_fonts/', location.href).href,
-    });
-    const pdf = await task.promise;
+    let pdf = { numPages: 0 };   // file is null for a warm-up on a day with no lesson
+    if (file) {
+      task = pdfjs.getDocument({
+        data: new Uint8Array(await file.arrayBuffer()),
+        standardFontDataUrl: new URL('vendor/pdfjs/standard_fonts/', location.href).href,
+      });
+      pdf = await task.promise;
+    }
     const c = document.createElement('canvas');
     let anchor = S.captures[S.captures.length - 1] || null;
+    // warm-ups first: the day's visual puzzle and Problem of the Day
+    const fonts = new URL('vendor/pdfjs/standard_fonts/', location.href).href;
+    const pagesOf = async (blob, each) => {
+      if (/^image\//.test(blob.type)) {
+        const bmp = await createImageBitmap(blob);
+        const k = Math.min(1, SLIDE_EDGE / Math.max(bmp.width, bmp.height));
+        c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+        const x = c.getContext('2d');
+        x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+        x.drawImage(bmp, 0, 0, c.width, c.height);
+        if (bmp.close) bmp.close();
+        await each(0);
+        return;
+      }
+      const t = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), standardFontDataUrl: fonts });
+      try {
+        const doc = await t.promise;
+        for (let n = 1; n <= doc.numPages; n++) {
+          const page = await doc.getPage(n);
+          const base = page.getViewport({ scale: 1 });
+          const vp = page.getViewport({ scale: SLIDE_EDGE / Math.max(base.width, base.height) });
+          c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+          const x = c.getContext('2d');
+          x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+          await page.render({ canvasContext: x, viewport: vp }).promise;
+          page.cleanup();
+          await each(n - 1);
+        }
+      } finally { t.destroy().catch(() => {}); }
+    };
+    for (const part of (pre || [])) {
+      busy('Adding ' + part.title + '…');
+      try {
+        const mine = [];
+        await pagesOf(part.blob, async () => {
+          anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
+          anchor.meta = { ph: 'warm', title: part.title };
+          mine.push(anchor); warm.push(anchor);
+          first = first || anchor;
+          count++;
+        });
+        if (part.key) await pagesOf(part.key, async i => { if (mine[i]) mine[i].answer = await canvasToBlob(c, 'image/jpeg', 0.9); });
+      } catch (e) { console.error(e); toast('Could not add ' + part.title + '.', 3000); }
+    }
     for (let n = 1; n <= pdf.numPages; n++) {
       busy('Opening slides… ' + n + ' of ' + pdf.numPages);
       const page = await pdf.getPage(n);
@@ -402,7 +451,6 @@ async function openPdf(file, teacherFile) {
         } catch (_) {}
         const slides = (info && info.slides) || [];
         if (tp.numPages === added.length * 2) {
-          const deck = Date.now().toString(36);
           const draw = async (n, edge, byWidth) => {
             const page = await tp.getPage(n);
             const base = page.getViewport({ scale: 1 });
@@ -428,6 +476,10 @@ async function openPdf(file, teacherFile) {
         } else console.warn('teacher file skipped: it does not match the deck');
         tt.destroy().catch(() => {});
       } catch (e) { console.error(e); }
+    }
+    if (warm.length) {
+      for (const cap of warm) { cap.deck = deck; await DB.putCap(cap); }
+      pagesChanged();
     }
     freeCanvas(c);
   } catch (e) {
@@ -1764,11 +1816,11 @@ const Save = {
  * the board copy has no such column, and the notes are not part of the page picture.
  * Careful: plain screen mirroring shows the whole iPad screen, notes included.
  */
-const PHASES = [['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8']];
+const PHASES = [['warm', 'Warm-up', '#a3325a'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569']];
 const Teach = {
   on: localStorage.getItem('bc.teach') !== '0',
   url: null, shown: undefined, sig: '',
-  any() { return S.captures.some(c => c.teacher); },
+  any() { return S.captures.some(c => c.teacher || c.answer); },
   toggle() {
     this.on = !this.on;
     localStorage.setItem('bc.teach', this.on ? '1' : '0');
@@ -1944,12 +1996,14 @@ const Week = {
         group = it.group || '';
         if (group) { const h = document.createElement('h4'); h.textContent = group; box.append(h); }
       }
-      const have = cache ? !!(await cache.match(this.cacheKey(it))) : false;
+      const have = cache ? !!(await cache.match(this.cacheKey(it.id === 'none' && it.pre && it.pre[0] ? it.pre[0] : it))) : false;
+      const extra = (it.pre || []).map(p => p.title).filter(Boolean);
       const b = document.createElement('button');
       b.className = 'btn';
       b.textContent = it.label || it.name.replace(/\.pdf$/i, '').replace(/_/g, ' ');   // the planner sends a label: day and lesson title
       const n = document.createElement('small');
       n.textContent = have ? 'On this iPad' : (it.size ? (it.size / 1048576).toFixed(1) + ' MB' : '');
+      if (extra.length) n.textContent = 'with ' + extra.join(' and ') + (n.textContent ? ' · ' + n.textContent : '');
       b.append(n);
       b.disabled = !have && !online;
       b.onclick = () => this.pick(it);
@@ -1969,26 +2023,37 @@ const Week = {
     const bin = atob(j.data);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const type = /^image\/(png|jpeg)$/.test(j.type || '') ? j.type : 'application/pdf';
+    const blob = new Blob([bytes], { type });
     if (cache) {
       try {
         const prefix = key.split('?')[0];
         for (const req of await cache.keys()) if (req.url.split('?')[0] === prefix) await cache.delete(req);   // older copy of the same file
-        await cache.put(key, new Response(blob, { headers: { 'content-type': 'application/pdf' } }));
+        await cache.put(key, new Response(blob, { headers: { 'content-type': type } }));
       } catch (e) { console.error(e); }
     }
     return blob;
   },
   async pick(it) {
     this.close();
-    busy('Getting ' + it.name + '…');
+    busy('Getting ' + (it.label || it.name) + '…');
     let blob = null, notes = null;
-    try { blob = await this.get(it); } catch (e) { console.error(e); }
-    if (!blob) { busy(null); toast('Could not get that deck. Check the Wi-Fi and try again.', 4000); return; }
-    const mate = this.partner(it);
+    const only = it.id === 'none';   // a warm-up on a day with no lesson
+    if (!only) try { blob = await this.get(it); } catch (e) { console.error(e); }
+    if (!blob && !only) { busy(null); toast('Could not get that deck. Check the Wi-Fi and try again.', 4000); return; }
+    const pre = [];
+    for (const p of (it.pre || [])) {
+      try {
+        const part = { title: p.title || 'Warm-up', blob: await this.get(p) };
+        if (p.key) { try { part.key = await this.get(p.key); } catch (e) { console.error(e); } }
+        pre.push(part);
+      } catch (e) { console.error(e); toast('Could not get the ' + (p.title || 'warm-up') + '.', 3000); }
+    }
+    const mate = only ? null : this.partner(it);
     if (mate) { try { notes = await this.get(mate); } catch (e) { console.error(e); toast('Opened without teacher notes: could not get them.', 3500); } }
     busy(null);
-    await openPdf(new File([blob], it.name, { type: 'application/pdf' }), notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null);
+    if (only && !pre.length) { busy(null); toast('Could not get the warm-up. Check the Wi-Fi and try again.', 4000); return; }
+    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre);
   },
 };
 $('#wkClose').onclick = () => Week.close();
