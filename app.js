@@ -355,7 +355,27 @@ function loadPdfjs() {
 // or a picture and key (optional) is the same pages with answers, shown by Show answers.
 // A plain slide drawn here: a coloured bar, then the text as large as fits. Used for the
 // day's homework from the planner.
-function drawTextSlide(c, bar, sub, text, colour) {
+// Dot, the class mascot: a point on the grid. Drawn in a 200 × 200 box whose top left
+// corner is (ox, oy), scaled by k.
+function drawDot(x, ox, oy, k) {
+  x.save();
+  x.translate(ox, oy); x.scale(k, k);
+  x.lineCap = 'round'; x.lineJoin = 'round';
+  const line = (pts, w, col) => { x.beginPath(); x.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) x.lineTo(pts[i], pts[i + 1]); x.lineWidth = w; x.strokeStyle = col; x.stroke(); };
+  line([30, 170, 175, 170], 3, '#cbd5e1'); line([40, 180, 40, 40], 3, '#cbd5e1');   // the axes
+  x.beginPath(); x.arc(105, 100, 52, 0, 2 * Math.PI); x.fillStyle = '#f59e0b'; x.fill(); x.lineWidth = 5; x.strokeStyle = '#1f2937'; x.stroke();
+  for (const ex of [88, 122]) {
+    x.beginPath(); x.arc(ex, 92, 7, 0, 2 * Math.PI); x.fillStyle = '#1f2937'; x.fill();
+    x.beginPath(); x.arc(ex + 2, 90, 2.2, 0, 2 * Math.PI); x.fillStyle = '#fff'; x.fill();
+  }
+  x.beginPath(); x.moveTo(88, 116); x.quadraticCurveTo(105, 132, 122, 116); x.lineWidth = 5; x.strokeStyle = '#1f2937'; x.stroke();
+  line([55, 108, 35, 94], 5, '#1f2937'); line([155, 108, 177, 88], 5, '#1f2937');                 // arms
+  line([90, 150, 86, 172], 5, '#1f2937'); line([120, 150, 124, 172], 5, '#1f2937');               // legs
+  line([78, 172, 92, 172], 5, '#1f2937'); line([118, 172, 132, 172], 5, '#1f2937');               // feet
+  x.restore();
+}
+
+function drawTextSlide(c, bar, sub, text, colour, mascot) {
   const W = 2400, H = 1350, M = 110;
   c.width = W; c.height = H;
   const x = c.getContext('2d');
@@ -379,10 +399,12 @@ function drawTextSlide(c, bar, sub, text, colour) {
     }
     return lines;
   };
+  const room = H - 105 - (mascot ? 230 : 0);   // the mascot stands in the bottom right corner, under the text
   let size = 150, lines = wrap(size);
-  while (size > 44 && (lines.length * size * 1.3 > H - 105 - 2 * M || lines.some(l => x.measureText(l).width > W - 2 * M))) { size -= 6; lines = wrap(size); }
+  while (size > 44 && (lines.length * size * 1.3 > room - 2 * M || lines.some(l => x.measureText(l).width > W - 2 * M))) { size -= 6; lines = wrap(size); }
+  if (mascot) drawDot(x, W - 330, H - 290, 1.35);
   x.fillStyle = '#16181d'; x.textBaseline = 'top';
-  const top = 105 + Math.max(M, (H - 105 - lines.length * size * 1.3) / 2);
+  const top = 105 + Math.max(M, (room - lines.length * size * 1.3) / 2);
   lines.forEach((l, i) => x.fillText(l, M, top + i * size * 1.3));
 }
 
@@ -432,9 +454,12 @@ function drawOpener(c, o) {
   }
   // one line for fun, in a speech bubble along the bottom
   if (o.fun) {
-    const bx = M, bw = W - 2 * M, bh = 250, by = H - bh - 80, pad = 60;
+    const bx = M, bw = W - 2 * M - 330, bh = 250, by = H - bh - 80, pad = 60;
+    drawDot(x, W - M - 290, H - 370, 1.6);   // Dot says it
     x.fillStyle = '#fff'; x.strokeStyle = '#1f2937'; x.lineWidth = 7;
     x.beginPath(); x.roundRect(bx, by, bw, bh, 50); x.fill(); x.stroke();
+    x.beginPath(); x.moveTo(bx + bw - 3, by + 90); x.lineTo(bx + bw + 46, by + 125); x.lineTo(bx + bw - 3, by + 160); x.fill();   // the bubble's tail
+    x.beginPath(); x.moveTo(bx + bw - 3, by + 90); x.lineTo(bx + bw + 46, by + 125); x.lineTo(bx + bw - 3, by + 160); x.stroke();
     x.fillStyle = '#16181d'; x.textBaseline = 'middle';
     let size = 76, lines;
     for (;;) {
@@ -568,7 +593,7 @@ async function openPdf(file, teacherFile, pre, post, open) {
       page.cleanup();
     }
     if (post && post.text) {
-      drawTextSlide(c, post.title, post.sub, post.text, '#8a5a00');
+      drawTextSlide(c, post.title, post.sub, post.text, '#8a5a00', true);
       anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
       anchor.meta = { ph: 'hw', title: post.title };
       warm.push(anchor);
