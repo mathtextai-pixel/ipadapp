@@ -353,7 +353,41 @@ function loadPdfjs() {
 // `teacherFile`: an optional PDF with one page of teacher notes per slide, in the same order.
 // pre: warm-up parts to put ahead of the slides: [{ title, blob, key }] where blob is a PDF
 // or a picture and key (optional) is the same pages with answers, shown by Show answers.
-async function openPdf(file, teacherFile, pre) {
+// A plain slide drawn here: a coloured bar, then the text as large as fits. Used for the
+// day's homework from the planner.
+function drawTextSlide(c, bar, sub, text, colour) {
+  const W = 2400, H = 1350, M = 110;
+  c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  x.fillStyle = colour; x.fillRect(0, 0, W, 105);
+  x.fillStyle = '#fff'; x.textBaseline = 'middle';
+  x.font = '700 46px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  x.fillText(bar.toUpperCase(), 82, 55);
+  x.font = '400 34px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  x.textAlign = 'right'; x.fillText(sub || '', W - 82, 55); x.textAlign = 'left';
+  const wrap = size => {
+    x.font = '600 ' + size + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    const lines = [];
+    for (const para of String(text).split(/\n/)) {
+      let line = '';
+      for (const word of para.split(/\s+/)) {
+        const t = line ? line + ' ' + word : word;
+        if (line && x.measureText(t).width > W - 2 * M) { lines.push(line); line = word; } else line = t;
+      }
+      lines.push(line);
+    }
+    return lines;
+  };
+  let size = 150, lines = wrap(size);
+  while (size > 44 && (lines.length * size * 1.3 > H - 105 - 2 * M || lines.some(l => x.measureText(l).width > W - 2 * M))) { size -= 6; lines = wrap(size); }
+  x.fillStyle = '#16181d'; x.textBaseline = 'top';
+  const top = 105 + Math.max(M, (H - 105 - lines.length * size * 1.3) / 2);
+  lines.forEach((l, i) => x.fillText(l, M, top + i * size * 1.3));
+}
+
+// post: a text slide to put after the slides: { title, sub, text } (the day's homework).
+async function openPdf(file, teacherFile, pre, post) {
   if (S.captures.length) {
     const pick = await choose('Open these slides?', file ? file.name : 'Warm-up', [
       { label: 'Start a new class with these slides', note: 'Clears the pages, photos and ink that are open now', value: 'new', primary: true },
@@ -437,6 +471,14 @@ async function openPdf(file, teacherFile, pre) {
       added.push(anchor);
       count++;
       page.cleanup();
+    }
+    if (post && post.text) {
+      drawTextSlide(c, post.title, post.sub, post.text, '#8a5a00');
+      anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
+      anchor.meta = { ph: 'hw', title: post.title };
+      warm.push(anchor);
+      first = first || anchor;
+      count++;
     }
     if (teacherFile) {
       // The partner file has two pages for every slide: the slide with answers showing,
@@ -1816,7 +1858,7 @@ const Save = {
  * the board copy has no such column, and the notes are not part of the page picture.
  * Careful: plain screen mirroring shows the whole iPad screen, notes included.
  */
-const PHASES = [['warm', 'Warm-up', '#a3325a'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569']];
+const PHASES = [['warm', 'Warm-up', '#a3325a'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569'], ['hw', 'Homework', '#8a5a00']];
 const Teach = {
   on: localStorage.getItem('bc.teach') !== '0',
   url: null, shown: undefined, sig: '',
@@ -1997,7 +2039,7 @@ const Week = {
         if (group) { const h = document.createElement('h4'); h.textContent = group; box.append(h); }
       }
       const have = cache ? !!(await cache.match(this.cacheKey(it.id === 'none' && it.pre && it.pre[0] ? it.pre[0] : it))) : false;
-      const extra = (it.pre || []).map(p => p.title).filter(Boolean);
+      const extra = (it.pre || []).map(p => p.title).filter(Boolean).concat(it.hw ? ['Homework'] : []);
       const b = document.createElement('button');
       b.className = 'btn';
       b.textContent = it.label || it.name.replace(/\.pdf$/i, '').replace(/_/g, ' ');   // the planner sends a label: day and lesson title
@@ -2052,8 +2094,9 @@ const Week = {
     const mate = only ? null : this.partner(it);
     if (mate) { try { notes = await this.get(mate); } catch (e) { console.error(e); toast('Opened without teacher notes: could not get them.', 3500); } }
     busy(null);
-    if (only && !pre.length) { busy(null); toast('Could not get the warm-up. Check the Wi-Fi and try again.', 4000); return; }
-    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre);
+    const post = it.hw ? { title: 'Homework', sub: [it.day, it.group].filter(Boolean).join(' · '), text: it.hw } : null;
+    if (only && !pre.length && !post) { busy(null); toast('Could not get the warm-up. Check the Wi-Fi and try again.', 4000); return; }
+    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post);
   },
 };
 $('#wkClose').onclick = () => Week.close();

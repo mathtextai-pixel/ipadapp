@@ -56,6 +56,7 @@
 .warm label.none{color:#888}
 .warm i{font-style:normal;font-size:11px}
 @media print{.warm label.none{display:none}}
+textarea.hw{min-height:2.6em;border-left:3px solid #8a5a00}
 </style>
 </head>
 <body>
@@ -95,7 +96,7 @@ const timers = {};
 const run = async (fn, ...args) => {
   const u = new URL(LINK);
   u.searchParams.set('do', { plannerLoad: 'load', plannerSave: 'save', boot: 'boot' }[fn]);
-  ['week', 'day', 'course', 'lesson', 'note', 'puzzle', 'pod'].forEach((n, i) => { if (i < args.length) u.searchParams.set(n, String(args[i])); });
+  ['week', 'day', 'course', 'lesson', 'note', 'puzzle', 'pod', 'hw'].forEach((n, i) => { if (i < args.length) u.searchParams.set(n, String(args[i])); });
   const r = await fetch(u.href, { redirect: 'follow' });
   const j = await r.json();
   if (!j || !j.ok) throw new Error((j && j.error) || 'bad answer');
@@ -157,7 +158,8 @@ function render() {
   }).join('') + '</tr>';
   BOOT.courses.forEach((c, ci) => {
     html += '<tr><td class="course"><b>' + esc(c.name) + '</b><div class="bar" style="background:' + COLOURS[ci % COLOURS.length] + '"></div>' +
-      '<button data-fill="' + ci + '" title="Fill the empty days after the first planned lesson with the lessons that come next">Fill the week →</button></td>';
+      '<button data-fill="' + ci + '" title="Fill the empty days after the first planned lesson with the lessons that come next">Fill the week →</button>' +
+      '<button data-hw="' + ci + '" title="Copy this week\'s homework for this class, ready to paste in Google Classroom">Copy homework</button></td>';
     for (let d = 1; d <= 5; d++) {
       const cell = cells[c.name + '|' + d] || { lesson: '', note: '' };
       const today = addDays(week, d - 1) === BOOT.today;
@@ -165,6 +167,7 @@ function render() {
         '<select class="' + (cell.lesson ? '' : 'empty') + '" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' lesson') + '">' + options(c, cell.lesson) + '</select>' +
         '<div class="info">' + info(cell.lesson) + '</div>' +
         warmRow(c.name + '|' + d, cell) +
+        '<textarea class="hw" data-f="hw" placeholder="Homework" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' homework') + '">' + esc(cell.hw || '') + '</textarea>' +
         '<textarea placeholder="Notes (quiz, assembly, half day…)" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' notes') + '">' + esc(cell.note) + '</textarea></td>';
     }
     html += '</tr>';
@@ -193,7 +196,7 @@ function save(ci, d, now) {
   timers[w + k] = setTimeout(async () => {
     const cell = cells[k] || { lesson: '', note: '' };
     pending++; status('Saving…');
-    try { await run('plannerSave', w, d, c.name, cell.lesson, cell.note, cell.puzzle !== false, cell.pod !== false); pending--; if (!pending) status('Saved'); }
+    try { await run('plannerSave', w, d, c.name, cell.lesson, cell.note, cell.puzzle !== false, cell.pod !== false, cell.hw || ''); pending--; if (!pending) status('Saved'); }
     catch (e) { pending--; status('Not saved. Check your connection and change it again.', true); }
   }, now ? 0 : 700);
 }
@@ -217,8 +220,35 @@ $('#grid').addEventListener('input', e => {
   const td = e.target.closest('td.cell');
   if (!td || e.target.tagName !== 'TEXTAREA') return;
   const ci = +td.dataset.c, d = +td.dataset.d, k = BOOT.courses[ci].name + '|' + d;
-  cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { note: e.target.value });
+  cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { [e.target.dataset.f || 'note']: e.target.value });
   save(ci, d, false);
+});
+// "Copy homework": the week's homework for one class, one line per day, for Google Classroom
+const DAYNAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+function homeworkText(c) {
+  const lines = [];
+  for (let d = 1; d <= 5; d++) {
+    const hw = ((cells[c.name + '|' + d] || {}).hw || '').trim();
+    if (hw) lines.push(DAYNAMES[d - 1] + ', ' + pretty(addDays(week, d - 1)) + ': ' + hw.replace(/\s*\n\s*/g, '; '));
+  }
+  return lines.join('\n');
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+  const t = document.createElement('textarea');
+  t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+  document.body.append(t); t.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_) {}
+  t.remove();
+  return ok;
+}
+$('#grid').addEventListener('click', async e => {
+  const b = e.target.closest('[data-hw]');
+  if (!b) return;
+  const c = BOOT.courses[+b.dataset.hw], text = homeworkText(c);
+  if (!text) { status('No homework typed for ' + c.name + ' this week.'); return; }
+  status(await copyText(text) ? c.name + ' homework copied.' : 'Could not copy. Select the homework and copy it by hand.', false);
 });
 // "Fill the week": after the first planned lesson, put the next lessons on the empty days that follow
 $('#grid').addEventListener('click', e => {
