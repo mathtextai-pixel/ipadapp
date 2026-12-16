@@ -57,6 +57,14 @@
 .warm i{font-style:normal;font-size:11px}
 @media print{.warm label.none{display:none}}
 textarea.hw{min-height:2.6em;border-left:3px solid #8a5a00}
+dialog#pods{border:0;border-radius:14px;padding:20px 22px;max-width:560px;width:calc(100% - 40px);box-shadow:0 20px 60px rgba(0,0,0,.3)}
+dialog#pods::backdrop{background:rgba(20,24,32,.45)}
+#pods h2{margin:0 0 10px;font-size:18px}
+#pods ul{margin:8px 0;padding-left:1.2em} #pods li.skip{color:#888}
+#pods .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+#pods #podsGo{background:var(--accent);color:#fff;border-color:var(--accent)}
+#pods .small{font-size:13px;color:var(--muted)} #pods .bad{color:#8a1c12}
+#pods a.big{display:inline-block;margin-top:8px;padding:9px 14px;border-radius:9px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600}
 </style>
 </head>
 <body>
@@ -71,6 +79,7 @@ textarea.hw{min-height:2.6em;border-left:3px solid #8a5a00}
   <button id="print">Print</button>
 </header>
 <div id="warn" hidden></div>
+<dialog id="pods"><h2 id="podsTitle"></h2><div id="podsBody"></div><div class="row"><button id="podsGo" hidden>Make these PODs</button><button id="podsClose">Close</button></div></dialog>
 <main><table id="grid"></table></main>
 <footer>
   Lessons planned for the current week show up in BoardCam's <b>This week</b> button, grouped by class and in day order.
@@ -95,8 +104,9 @@ const timers = {};
 
 const run = async (fn, ...args) => {
   const u = new URL(LINK);
-  u.searchParams.set('do', { plannerLoad: 'load', plannerSave: 'save', boot: 'boot' }[fn]);
-  ['week', 'day', 'course', 'lesson', 'note', 'puzzle', 'pod', 'hw'].forEach((n, i) => { if (i < args.length) u.searchParams.set(n, String(args[i])); });
+  u.searchParams.set('do', { plannerLoad: 'load', plannerSave: 'save', plannerPods: 'pods', boot: 'boot' }[fn]);
+  const names = fn === 'plannerPods' ? ['course', 'week'] : ['week', 'day', 'course', 'lesson', 'note', 'puzzle', 'pod', 'hw'];
+  names.forEach((n, i) => { if (i < args.length) u.searchParams.set(n, String(args[i])); });
   const r = await fetch(u.href, { redirect: 'follow' });
   const j = await r.json();
   if (!j || !j.ok) throw new Error((j && j.error) || 'bad answer');
@@ -159,7 +169,8 @@ function render() {
   BOOT.courses.forEach((c, ci) => {
     html += '<tr><td class="course"><b>' + esc(c.name) + '</b><div class="bar" style="background:' + COLOURS[ci % COLOURS.length] + '"></div>' +
       '<button data-fill="' + ci + '" title="Fill the empty days after the first planned lesson with the lessons that come next">Fill the week →</button>' +
-      '<button data-hw="' + ci + '" title="Copy this week\'s homework for this class, ready to paste in Google Classroom">Copy homework</button></td>';
+      '<button data-hw="' + ci + '" title="Copy this week\'s homework for this class, ready to paste in Google Classroom">Copy homework</button>' +
+      '<button data-pods="' + ci + '" title="Make this week\'s Problems of the Day for this class from the plan and the autograder">Make PODs</button></td>';
     for (let d = 1; d <= 5; d++) {
       const cell = cells[c.name + '|' + d] || { lesson: '', note: '' };
       const today = addDays(week, d - 1) === BOOT.today;
@@ -250,6 +261,59 @@ $('#grid').addEventListener('click', async e => {
   if (!text) { status('No homework typed for ' + c.name + ' this week.'); return; }
   status(await copyText(text) ? c.name + ' homework copied.' : 'Could not copy. Select the homework and copy it by hand.', false);
 });
+// "Make PODs": the planner hands this class's plan to the POD maker (the old Master Planner
+// script, next to the autograder), shows which days it will write for, then asks it to go.
+const Pods = {
+  job: null,
+  async ask(action) {
+    const j = this.job;
+    const res = await fetch(j.url, { method: 'POST', redirect: 'follow', headers: { 'content-type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ key: j.key, action, course: j.course, week: j.week, rows: j.rows }) });
+    const out = await res.json();
+    if (!out || !out.ok) throw new Error((out && out.error) || 'bad answer');
+    return out;
+  },
+  show(title, html, go) {
+    $('#podsTitle').textContent = title;
+    $('#podsBody').innerHTML = html;
+    $('#podsGo').hidden = !go;
+    if (!$('#pods').open) $('#pods').showModal();
+  },
+  async open(c) {
+    this.show('PODs for ' + c.name, '<p>Checking the plan and the autograder…</p>', false);
+    try {
+      const plan = await run('plannerPods', c.name, week);
+      if (!plan.ready) return this.show('PODs for ' + c.name, '<p>The POD maker is not connected yet. Add <b>POD_MAKER_URL</b> and <b>POD_MAKER_KEY</b> to the Courier script properties (see pod-maker/README.md).</p>', false);
+      this.job = { url: plan.url, key: plan.key, rows: plan.rows, course: c.name, week };
+      const p = await this.ask('preview');
+      const making = p.days.filter(d => !d.skip);
+      let html = '<ul>' + p.days.map(d => '<li class="' + (d.skip ? 'skip' : '') + '"><b>' + esc(BOOT.days[d.day - 1] + ' ' + pretty(addDays(week, d.day - 1))) + '</b>: ' +
+        (d.skip ? 'no POD (' + esc(d.skip) + ')' : esc(d.lesson) + (d.review ? ' (review day: built on the latest lesson)' : '')) + '</li>').join('') + '</ul>';
+      html += '<p class="small">Latest lesson taught: ' + esc(p.latest.trim() || 'none') + ' · ' + p.taught + ' lessons taught so far.<br>' +
+        (p.autograder.assignments ? 'Autograder: ' + p.autograder.assignments + ' assignments read; weak spots to spiral: ' + (p.autograder.weak.length ? esc(p.autograder.weak.join(', ')) : 'none right now') + '.'
+                                  : 'Autograder: nothing to read yet, so these PODs follow the lessons only.') + '</p>';
+      html += making.length ? '<p class="small">Making them takes a few minutes and uses your Claude API key, the same as before.</p>' : '<p>Nothing to make for this week.</p>';
+      this.show(making.length + ' POD' + (making.length === 1 ? '' : 's') + ' for ' + c.name, html, making.length > 0);
+    } catch (e) { this.show('PODs for ' + c.name, '<p class="bad">Could not check: ' + esc(e.message || e) + '</p>', false); }
+  },
+  async go() {
+    const j = this.job;
+    this.show('Making ' + j.course + ' PODs…', '<p>Claude is writing them. This takes a few minutes; keep this tab open.</p>', false);
+    $('#podsClose').disabled = true;
+    try {
+      const r = await this.ask('generate');
+      this.show(r.count + ' POD' + (r.count === 1 ? '' : 's') + ' written',
+        (r.warnings.length ? '<p class="bad">Some days were not made. Press Make PODs again later for them.<br>' + r.warnings.map(esc).join('<br>') + '</p>' : '') +
+        '<p>Last step, same as before: open Worksheet Maker so it makes the PDFs and puts them in Drive.</p><a class="big" target="_blank" rel="noopener" href="' + esc(r.syncUrl) + '">Open Worksheet Maker →</a>' +
+        '<p class="small">Once the PDFs are in the POD folder they show up here and in BoardCam on their own.</p>', false);
+    } catch (e) { this.show('PODs were not made', '<p class="bad">' + esc(e.message || e) + '</p><p class="small">If this took longer than six minutes, some may still have been written: check Worksheet Maker before trying again.</p>', false); }
+    $('#podsClose').disabled = false;
+  },
+};
+$('#grid').addEventListener('click', e => { const b = e.target.closest('[data-pods]'); if (b) Pods.open(BOOT.courses[+b.dataset.pods]); });
+$('#podsGo').onclick = () => Pods.go();
+$('#podsClose').onclick = () => { $('#pods').close(); load(); };
+$('#pods').addEventListener('cancel', e => { if ($('#podsClose').disabled) e.preventDefault(); });
 // "Fill the week": after the first planned lesson, put the next lessons on the empty days that follow
 $('#grid').addEventListener('click', e => {
   const b = e.target.closest('[data-fill]');
