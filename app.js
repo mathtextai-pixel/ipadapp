@@ -355,23 +355,19 @@ function loadPdfjs() {
 // or a picture and key (optional) is the same pages with answers, shown by Show answers.
 // A plain slide drawn here: a coloured bar, then the text as large as fits. Used for the
 // day's homework from the planner.
-// Pi, the class mascot. Drawn in a 200 × 200 box whose top left corner is (ox, oy),
-// scaled by k.
-function drawMascot(x, ox, oy, k) {
-  x.save();
-  x.translate(ox, oy); x.scale(k, k);
-  x.lineCap = 'round'; x.lineJoin = 'round';
-  x.strokeStyle = '#0f7b6c'; x.lineWidth = 16;
-  for (const d of ['M40 62q10-14 26-12h94', 'M80 56v78q0 22-18 26', 'M128 56v84q0 20 22 18']) x.stroke(new Path2D(d));
-  for (const ex of [94, 116]) {
-    x.beginPath(); x.arc(ex, 84, 11, 0, 2 * Math.PI); x.fillStyle = '#fff'; x.fill(); x.lineWidth = 4; x.strokeStyle = '#1f2937'; x.stroke();
-    x.beginPath(); x.arc(ex + 2, 86, 4.5, 0, 2 * Math.PI); x.fillStyle = '#1f2937'; x.fill();
-  }
-  x.beginPath(); x.moveTo(96, 106); x.quadraticCurveTo(105, 114, 114, 106); x.lineWidth = 4; x.strokeStyle = '#1f2937'; x.stroke();
-  x.restore();
+// Pi-y, the class mascot (mascot.js), in the outfit for the month of `iso` (yyyy-mm-dd; today
+// if not given). Drawn in a 200 × 200 box whose top left corner is (ox, oy), scaled by k.
+function drawMascot(x, ox, oy, k, iso) {
+  if (!window.PIY) return;
+  const month = iso ? Number(String(iso).slice(5, 7)) : new Date().getMonth() + 1;
+  window.PIY.draw(x, ox, oy, k, month);
 }
 
-function drawTextSlide(c, bar, sub, text, colour, mascot) {
+// opt: { mascot: true, date: 'yyyy-mm-dd', say: 'what Pi-y says', list: true }
+function drawTextSlide(c, bar, sub, text, colour, opt) {
+  opt = opt === true ? { mascot: true } : (opt || {});
+  const mascot = !!opt.mascot;
+  if (opt.list && /\n/.test(String(text).trim())) text = String(text).split(/\n/).filter(l => l.trim()).map(l => '•  ' + l.trim()).join('\n');
   const W = 2400, H = 1350, M = 110;
   c.width = W; c.height = H;
   const x = c.getContext('2d');
@@ -398,8 +394,25 @@ function drawTextSlide(c, bar, sub, text, colour, mascot) {
   const room = H - 105 - (mascot ? 230 : 0);   // the mascot stands in the bottom right corner, under the text
   let size = 150, lines = wrap(size);
   while (size > 44 && (lines.length * size * 1.3 > room - 2 * M || lines.some(l => x.measureText(l).width > W - 2 * M))) { size -= 6; lines = wrap(size); }
-  if (mascot) drawMascot(x, W - 330, H - 300, 1.35);
+  if (opt.list) {   // a list reads best with one line per item, when that still leaves the type big enough
+    const paras = String(text).split(/\n/).length;
+    let s2 = size, l2 = lines;
+    while (s2 > 62 && l2.length > paras) { s2 -= 4; l2 = wrap(s2); }
+    if (l2.length === paras) { size = s2; lines = l2; }
+  }
+  if (mascot) {
+    drawMascot(x, W - 330, H - 300, 1.35, opt.date);
+    if (opt.say) {   // a speech bubble to Pi-y's left
+      x.font = '600 50px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      const tw = Math.min(W - 2 * M - 420, x.measureText(opt.say).width), bw = tw + 90, bx = W - 390 - bw, by = H - 215, bh = 120;
+      x.fillStyle = '#fff'; x.strokeStyle = '#1f2937'; x.lineWidth = 6;
+      x.beginPath(); x.roundRect(bx, by, bw, bh, 40); x.fill(); x.stroke();
+      x.beginPath(); x.moveTo(bx + bw - 3, by + 38); x.lineTo(bx + bw + 40, by + 60); x.lineTo(bx + bw - 3, by + 82); x.fill(); x.stroke();
+      x.fillStyle = '#16181d'; x.textBaseline = 'middle'; x.fillText(opt.say, bx + 45, by + bh / 2 + 2, tw);
+    }
+  }
   x.fillStyle = '#16181d'; x.textBaseline = 'top';
+  x.font = '600 ' + size + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';   // the bubble changed the font
   const top = 105 + Math.max(M, (room - lines.length * size * 1.3) / 2);
   lines.forEach((l, i) => x.fillText(l, M, top + i * size * 1.3));
 }
@@ -451,7 +464,7 @@ function drawOpener(c, o) {
   // one line for fun, in a speech bubble along the bottom
   if (o.fun) {
     const bx = M, bw = W - 2 * M - 330, bh = 250, by = H - bh - 80, pad = 60;
-    drawMascot(x, W - M - 300, H - 390, 1.6);   // Pi says it
+    drawMascot(x, W - M - 300, H - 390, 1.6, o.date);   // Pi-y says it
     x.fillStyle = '#fff'; x.strokeStyle = '#1f2937'; x.lineWidth = 7;
     x.beginPath(); x.roundRect(bx, by, bw, bh, 50); x.fill(); x.stroke();
     x.beginPath(); x.moveTo(bx + bw - 3, by + 90); x.lineTo(bx + bw + 46, by + 125); x.lineTo(bx + bw - 3, by + 160); x.fill();   // the bubble's tail
@@ -493,7 +506,12 @@ async function funLine(iso) {
 
 // post: a text slide to put after the slides: { title, sub, text } (the day's homework).
 // open: the day's opening slide, drawn first (see drawOpener).
-async function openPdf(file, teacherFile, pre, post, open) {
+// after: text slides to put after the lesson and before the homework: [{ title, text, ph }].
+// A part in `pre` with `text` and no blob is a text slide too (test day, activity directions).
+async function openPdf(file, teacherFile, pre, post, open, after) {
+  const day = open && open.date || '';
+  const sub = (open && open.group) || (post && post.sub) || '';
+  const COL = { test: '#b42318', special: '#7b3fa0', done: '#0f7b6c', warm: '#a3325a' };
   if (S.captures.length) {
     const pick = await choose('Open these slides?', file ? file.name : 'Warm-up', [
       { label: 'Start a new class with these slides', note: 'Clears the pages, photos and ink that are open now', value: 'new', primary: true },
@@ -562,9 +580,16 @@ async function openPdf(file, teacherFile, pre, post, open) {
       busy('Adding ' + part.title + '…');
       try {
         const mine = [];
+        if (!part.blob) {
+          drawTextSlide(c, part.title, sub, part.text, COL[part.ph] || COL.warm, { mascot: true, date: day, say: part.say, list: true });
+          anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
+          anchor.meta = { ph: part.ph || 'warm', title: part.title };
+          warm.push(anchor); first = first || anchor; count++;
+          continue;
+        }
         await pagesOf(part.blob, async () => {
           anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
-          anchor.meta = { ph: 'warm', title: part.title };
+          anchor.meta = { ph: part.ph || 'warm', title: part.title };
           mine.push(anchor); warm.push(anchor);
           first = first || anchor;
           count++;
@@ -588,8 +613,15 @@ async function openPdf(file, teacherFile, pre, post, open) {
       count++;
       page.cleanup();
     }
+    for (const part of (after || [])) {
+      if (!part.text) continue;
+      drawTextSlide(c, part.title, sub, part.text, COL[part.ph] || COL.done, { mascot: true, date: day, list: true });
+      anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
+      anchor.meta = { ph: part.ph || 'done', title: part.title };
+      warm.push(anchor); first = first || anchor; count++;
+    }
     if (post && post.text) {
-      drawTextSlide(c, post.title, post.sub, post.text, '#8a5a00', true);
+      drawTextSlide(c, post.title, post.sub, post.text, '#8a5a00', { mascot: true, date: day });
       anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
       anchor.meta = { ph: 'hw', title: post.title };
       warm.push(anchor);
@@ -1391,6 +1423,7 @@ const Board = {
     else if (m.t === 'pages') { clearTimeout(this.timer); this.timer = setTimeout(() => this.reload(), 120); }
     else if (m.t === 'live' && panes[m.i]) panes[m.i].remoteLiveStroke(m);
     else if (m.t === 'laser' && panes[m.i]) panes[m.i].remoteLaser(m);
+    else if (m.t === 'timer') { Timer.end = m.end; Timer.run(); }
   },
 
   apply(m) {
@@ -1974,11 +2007,11 @@ const Save = {
  * the board copy has no such column, and the notes are not part of the page picture.
  * Careful: plain screen mirroring shows the whole iPad screen, notes included.
  */
-const PHASES = [['open', 'Today', '#1f2937'], ['warm', 'Warm-up', '#a3325a'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569'], ['hw', 'Homework', '#8a5a00']];
+const PHASES = [['open', 'Today', '#1f2937'], ['warm', 'Warm-up', '#a3325a'], ['test', 'Test', '#b42318'], ['special', 'Activity', '#7b3fa0'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569'], ['done', 'Finished', '#0f7b6c'], ['hw', 'Homework', '#8a5a00']];
 const Teach = {
   on: localStorage.getItem('bc.teach') !== '0',
   url: null, shown: undefined, sig: '',
-  any() { return S.captures.some(c => c.teacher || c.answer); },
+  any() { return S.captures.some(c => c.teacher || c.answer || c.meta); },
   toggle() {
     this.on = !this.on;
     localStorage.setItem('bc.teach', this.on ? '1' : '0');
@@ -2054,6 +2087,37 @@ const Teach = {
     else img.removeAttribute('src');
   },
 };
+/* A countdown in the corner of the slide, on the iPad and on the board. Started from the
+   presenter panel; the board copy is told when it ends, and both count down on their own. */
+const Timer = {
+  end: 0, mins: 0, tick: 0,
+  set(mins) {
+    this.mins = mins;
+    this.end = mins ? Date.now() + mins * 60000 : 0;
+    Link.post({ t: 'timer', end: this.end });
+    this.run();
+  },
+  run() {
+    clearInterval(this.tick);
+    this.draw();
+    if (this.end) this.tick = setInterval(() => this.draw(), 250);
+  },
+  draw() {
+    const el = $('#timer');
+    const left = this.end ? this.end - Date.now() : null;
+    if (left === null || left < -15000) {   // "Time!" stays up for 15 seconds
+      if (this.end) { this.end = 0; this.mins = 0; clearInterval(this.tick); }
+      el.hidden = true;
+    } else {
+      const secs = Math.max(0, Math.ceil(left / 1000));
+      el.hidden = false;
+      el.textContent = left <= 0 ? 'Time!' : Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+      el.className = left <= 0 ? 'done' : (secs <= 10 ? 'low' : '');
+    }
+    for (const b of document.querySelectorAll('#tcTimer button')) b.classList.toggle('cur', !!this.end && +b.dataset.min === this.mins && this.mins > 0);
+  },
+};
+$('#tcTimer').addEventListener('click', e => { const b = e.target.closest('button'); if (b) Timer.set(+b.dataset.min); });
 $('#teachImg').addEventListener('click', () => $('#teach').classList.toggle('wide'));   // tap the notes to read them bigger
 $('#tcBack').onclick = () => go(-1);
 $('#tcNext').onclick = () => go(1);
@@ -2202,7 +2266,8 @@ const Week = {
     const pre = [];
     for (const p of (it.pre || [])) {
       try {
-        const part = { title: p.title || 'Warm-up', blob: await this.get(p) };
+        if (p.id === 'text') { pre.push({ title: p.title || 'Today', text: p.text || '', ph: p.ph, say: p.say }); continue; }
+        const part = { title: p.title || 'Warm-up', ph: p.ph, blob: await this.get(p) };
         if (p.key) { try { part.key = await this.get(p.key); } catch (e) { console.error(e); } }
         pre.push(part);
       } catch (e) { console.error(e); toast('Could not get the ' + (p.title || 'warm-up') + '.', 3000); }
@@ -2213,7 +2278,7 @@ const Week = {
     const post = it.hw ? { title: 'Homework', sub: [it.day, it.group].filter(Boolean).join(' · '), text: it.hw } : null;
     if (only && !pre.length && !post) { busy(null); toast('Could not get the warm-up. Check the Wi-Fi and try again.', 4000); return; }
     const open = it.open && it.open.date ? Object.assign({}, it.open, { group: it.group || '', fun: await funLine(it.open.date) }) : null;
-    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post, open);
+    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post, open, it.after || []);
   },
 };
 $('#wkClose').onclick = () => Week.close();
@@ -2386,6 +2451,7 @@ if (IS_BOARD) {
   // a board copy just started: tell it everything again
   Link.on(m => {
     if (m.t !== 'hello') return;
+    if (Timer.end) Link.post({ t: 'timer', end: Timer.end });
     panes.forEach(p => (p.sentInk = null));
     lastStateJson = '';
     pagesChanged();

@@ -57,6 +57,11 @@
 .warm i{font-style:normal;font-size:11px}
 @media print{.warm label.none{display:none}}
 textarea.hw{min-height:2.6em;border-left:3px solid #8a5a00}
+td.cell.test{border-color:#b42318;box-shadow:inset 0 3px 0 #b42318} td.cell.special{border-color:#7b3fa0;box-shadow:inset 0 3px 0 #7b3fa0}
+.extra{display:none} td.cell.special .extra{display:block}
+td.cell.test .info,td.cell.special .info{display:none}
+input.file{font:inherit;font-size:13px;width:100%;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-top:8px}
+#pods textarea{min-height:110px} #pods label{display:block;font-weight:700;font-size:14px;margin-top:10px}
 dialog#pods{border:0;border-radius:14px;padding:20px 22px;max-width:560px;width:calc(100% - 40px);box-shadow:0 20px 60px rgba(0,0,0,.3)}
 dialog#pods::backdrop{background:rgba(20,24,32,.45)}
 #pods h2{margin:0 0 10px;font-size:18px}
@@ -99,13 +104,13 @@ if (location.hash.length > 1) {
 let BOOT = { week: '', courses: [], days: [], today: '' };
 const COLOURS = ['var(--m6)', 'var(--acc)', 'var(--accent)'];
 const $ = s => document.querySelector(s);
-let week = BOOT.week, lessons = [], cells = {}, warm = {}, pending = 0, loadSeq = 0;
+let week = BOOT.week, lessons = [], cells = {}, warm = {}, settings = {}, pending = 0, loadSeq = 0;
 const timers = {};
 
 const run = async (fn, ...args) => {
   const u = new URL(LINK);
-  u.searchParams.set('do', { plannerLoad: 'load', plannerSave: 'save', plannerPods: 'pods', boot: 'boot' }[fn]);
-  const names = fn === 'plannerPods' ? ['course', 'week'] : ['week', 'day', 'course', 'lesson', 'note', 'puzzle', 'pod', 'hw'];
+  u.searchParams.set('do', { plannerLoad: 'load', plannerSave: 'save', plannerPods: 'pods', plannerSettings: 'settings', boot: 'boot' }[fn]);
+  const names = fn === 'plannerPods' ? ['course', 'week'] : fn === 'plannerSettings' ? ['course', 'finished', 'test'] : ['week', 'day', 'course', 'lesson', 'note', 'puzzle', 'pod', 'hw', 'type', 'directions', 'file'];
   names.forEach((n, i) => { if (i < args.length) u.searchParams.set(n, String(args[i])); });
   const r = await fetch(u.href, { redirect: 'follow' });
   const j = await r.json();
@@ -131,9 +136,11 @@ const forCourse = c => lessons.filter(l => c.grades.includes(l.grade));
 function esc(s) { return String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
 const plain = s => String(s || '').replace(/\$/g, '');
 
-function options(course, current) {
+function options(course, current, type) {
   const list = forCourse(course);
-  let html = '<option value="">No lesson</option>';
+  let html = '<option value="">No lesson</option>' +
+    '<option value="type:test"' + (type === 'test' ? ' selected' : '') + '>Test day</option>' +
+    '<option value="type:special"' + (type === 'special' ? ' selected' : '') + '>Special activity day</option>';
   let group = null;
   for (const l of list) {
     const g = 'Grade ' + l.grade + ' · Topic ' + l.topic + (l.topic_title ? ': ' + l.topic_title : '');
@@ -161,6 +168,7 @@ function warmRow(k, cell) {
     box('pod', 'POD', w.pod ? w.pod + (w.key ? ' (with answer key)' : ' (no answer key found)') : '', cell.pod) + '</div>';
 }
 
+const notePh = type => type === 'test' ? 'Name of the test (Topic 4 Test)' : type === 'special' ? 'Name of the activity' : 'Notes (quiz, assembly, half day…)';
 function render() {
   $('#range').textContent = pretty(week, true) + ' – ' + pretty(addDays(week, 4), true);
   let html = '<tr><th class="course"></th>' + BOOT.days.map((d, i) => {
@@ -172,16 +180,20 @@ function render() {
       '<button data-fill="' + ci + '" title="Fill the empty days after the first planned lesson with the lessons that come next">Fill the week →</button>' +
       '<button data-hw="' + ci + '" title="Copy this week\'s homework for this class, ready to paste in Google Classroom">Copy homework</button>' +
       '<button data-pods="' + ci + '" title="Make this week\'s Problems of the Day for this class from the plan and the autograder">Make PODs</button>' +
-      '<button data-doc="' + ci + '" title="Make this week\'s lesson plan for this class as a Google Doc in your lesson plan folder">Lesson plan</button></td>';
+      '<button data-doc="' + ci + '" title="Make this week\'s lesson plan for this class as a Google Doc in your lesson plan folder">Lesson plan</button>' +
+      '<button data-set="' + ci + '" title="What the slides say on a test day and when students finish early">Class settings</button></td>';
     for (let d = 1; d <= 5; d++) {
       const cell = cells[c.name + '|' + d] || { lesson: '', note: '' };
       const today = addDays(week, d - 1) === BOOT.today;
-      html += '<td class="cell' + (today ? ' today' : '') + '" data-c="' + ci + '" data-d="' + d + '">' +
-        '<select class="' + (cell.lesson ? '' : 'empty') + '" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' lesson') + '">' + options(c, cell.lesson) + '</select>' +
+      const what = c.name + ' ' + BOOT.days[d - 1];
+      html += '<td class="cell' + (today ? ' today' : '') + (cell.type ? ' ' + cell.type : '') + '" data-c="' + ci + '" data-d="' + d + '">' +
+        '<select class="' + (cell.lesson || cell.type ? '' : 'empty') + '" aria-label="' + esc(what + ' lesson') + '">' + options(c, cell.lesson, cell.type) + '</select>' +
+        '<div class="extra"><textarea data-f="directions" placeholder="Directions for the class (shown as a slide)" aria-label="' + esc(what + ' directions') + '">' + esc(cell.directions || '') + '</textarea>' +
+        '<input class="file" data-f="file" placeholder="Google Drive link to a PDF or Slides file" aria-label="' + esc(what + ' file') + '" value="' + esc(cell.file || '') + '"></div>' +
         '<div class="info">' + info(cell.lesson) + '</div>' +
         warmRow(c.name + '|' + d, cell) +
         '<textarea class="hw" data-f="hw" placeholder="Homework" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' homework') + '">' + esc(cell.hw || '') + '</textarea>' +
-        '<textarea placeholder="Notes (quiz, assembly, half day…)" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' notes') + '">' + esc(cell.note) + '</textarea></td>';
+        '<textarea data-note placeholder="' + notePh(cell.type) + '" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' notes') + '">' + esc(cell.note) + '</textarea></td>';
     }
     html += '</tr>';
   });
@@ -194,7 +206,7 @@ async function load() {
   try {
     const r = await run('plannerLoad', week);
     if (seq !== loadSeq) return;
-    lessons = r.lessons; cells = r.cells; warm = r.warm || {};
+    lessons = r.lessons; cells = r.cells; warm = r.warm || {}; settings = r.settings || {};
     $('#sheet').href = r.sheetUrl;
     $('#warn').hidden = !r.warn;
     $('#warn').textContent = r.warn || '';
@@ -209,8 +221,8 @@ function save(ci, d, now) {
   timers[w + k] = setTimeout(async () => {
     const cell = cells[k] || { lesson: '', note: '' };
     pending++; status('Saving…');
-    try { await run('plannerSave', w, d, c.name, cell.lesson, cell.note, cell.puzzle !== false, cell.pod !== false, cell.hw || ''); pending--; if (!pending) status('Saved'); }
-    catch (e) { pending--; status('Not saved. Check your connection and change it again.', true); }
+    try { await run('plannerSave', w, d, c.name, cell.lesson, cell.note, cell.puzzle !== false, cell.pod !== false, cell.hw || '', cell.type || '', cell.directions || '', cell.file || ''); pending--; if (!pending) status('Saved'); }
+    catch (e) { pending--; status(/Drive link/.test(e && e.message) ? e.message : 'Not saved. Check your connection and change it again.', true); }
   }, now ? 0 : 700);
 }
 
@@ -224,14 +236,18 @@ $('#grid').addEventListener('change', e => {
   }
   if (!td || e.target.tagName !== 'SELECT') return;
   const ci = +td.dataset.c, d = +td.dataset.d, k = BOOT.courses[ci].name + '|' + d;
-  cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { lesson: e.target.value });
+  // a test day or a special activity day has no lesson of its own
+  const type = /^type:/.test(e.target.value) ? e.target.value.slice(5) : '';
+  cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { lesson: type ? '' : e.target.value, type: type });
   e.target.className = e.target.value ? '' : 'empty';
-  td.querySelector('.info').innerHTML = info(e.target.value);
+  td.classList.toggle('test', type === 'test'); td.classList.toggle('special', type === 'special');
+  td.querySelector('[data-note]').placeholder = notePh(type);
+  td.querySelector('.info').innerHTML = info(type ? '' : e.target.value);
   save(ci, d, true);
 });
 $('#grid').addEventListener('input', e => {
   const td = e.target.closest('td.cell');
-  if (!td || e.target.tagName !== 'TEXTAREA') return;
+  if (!td || (e.target.tagName !== 'TEXTAREA' && !e.target.classList.contains('file'))) return;
   const ci = +td.dataset.c, d = +td.dataset.d, k = BOOT.courses[ci].name + '|' + d;
   cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { [e.target.dataset.f || 'note']: e.target.value });
   save(ci, d, false);
@@ -278,7 +294,8 @@ const Pods = {
   show(title, html, go) {
     $('#podsTitle').textContent = title;
     $('#podsBody').innerHTML = html;
-    $('#podsGo').hidden = !go;
+    const g = $('#podsGo');
+    g.hidden = !go; g.disabled = false; g.textContent = 'Make these PODs'; g.onclick = () => Pods.go();   // Class settings borrows this button
     if (!$('#pods').open) $('#pods').showModal();
   },
   async open(c) {
@@ -340,7 +357,7 @@ $('#grid').addEventListener('click', e => {
   for (let d = 1; d <= 5; d++) {
     const k = c.name + '|' + d, cell = cells[k] || { lesson: '', note: '' };
     if (cell.lesson) { at = list.findIndex(l => l.id === cell.lesson); continue; }
-    if (at < 0 || at + 1 >= list.length || cell.note) continue;   // a day with a note (quiz, half day) is left alone
+    if (at < 0 || at + 1 >= list.length || cell.note || cell.type) continue;   // a day with a note (quiz, half day) is left alone
     at++;
     cells[k] = Object.assign({}, cell, { lesson: list[at].id, note: '' });
     save(ci, d, true);
@@ -348,6 +365,26 @@ $('#grid').addEventListener('click', e => {
   }
   if (changed) render();
   else status(at < 0 ? 'Pick the first lesson of the week, then fill.' : 'Nothing to fill.');
+});
+
+// "Class settings": what the slides say on a test day and when students finish early
+$('#grid').addEventListener('click', e => {
+  const b = e.target.closest('button[data-set]');
+  if (!b) return;
+  const c = BOOT.courses[+b.dataset.set], cur = settings[c.name] || {};
+  $('#podsTitle').textContent = 'Class settings for ' + c.name;
+  $('#podsBody').innerHTML = '<p class="small">One line per point. Leave a box empty to leave that slide out.</p>' +
+    '<label for="setDone">When you finish (after book work on lesson days)</label><textarea id="setDone"></textarea>' +
+    '<label for="setTest">Test day expectations</label><textarea id="setTest"></textarea><p class="small" id="setMsg"></p>';
+  $('#setDone').value = cur.finished || ''; $('#setTest').value = cur.test || '';
+  const go = $('#podsGo');
+  go.hidden = false; go.disabled = false; go.textContent = 'Save';
+  go.onclick = async () => {
+    go.disabled = true; $('#setMsg').textContent = 'Saving…';
+    try { settings = await run('plannerSettings', c.name, $('#setDone').value, $('#setTest').value); $('#pods').close(); status('Saved'); }
+    catch (err) { go.disabled = false; $('#setMsg').textContent = 'Not saved: ' + (err && err.message || err); }
+  };
+  $('#pods').showModal();
 });
 
 $('#prev').onclick = () => { week = addDays(week, -7); load(); };

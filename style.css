@@ -260,6 +260,15 @@ body.board #stage.split .pane.active::after { display: none; }
 #tcAns { background: #c62828 !important; border-color: transparent !important; }
 #tcAns.on { background: #5a1a1a !important; }
 #tcAns[hidden] { display: none; }
+#tcTimer { display: flex; gap: 6px; align-items: center; color: #cfd6e6; font-size: 13px; font-weight: 700; }
+#tcTimer span { margin-right: 2px; }
+#tcTimer button { flex: 1; border: 1px solid #3a4256; background: #131826; color: #fff; border-radius: 8px; padding: 8px 0; font-size: 14px; font-weight: 700; }
+#tcTimer button.cur { background: #0f7b6c; border-color: transparent; }
+/* the countdown, in the corner of the slide on the iPad and on the board */
+#timer { position: absolute; top: 14px; right: 14px; z-index: 6; pointer-events: none; background: rgba(17, 24, 39, .9); color: #fff; font: 800 clamp(30px, 5.5vw, 96px)/1 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; padding: .16em .4em; border-radius: .28em; }
+#timer.low { background: #b45309; }
+#timer.done { background: #b42318; animation: timerBlink 1s steps(2) infinite; }
+@keyframes timerBlink { 50% { opacity: .35; } }
 #teachScroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #fff; }
 #teach img { display: block; width: 100%; }
 #teachNone { color: #666; padding: 18px; font-size: 15px; }
