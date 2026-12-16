@@ -140,6 +140,7 @@ const DB = {
     return this.write('captures', t => t.objectStore('captures').put({
       id: cap.id, num: cap.num, order: cap.order, kind: cap.kind, page: cap.page,
       blob: cap.blob, w: cap.w, h: cap.h, thumb: cap.thumb, teacher: cap.teacher || null,
+      answer: cap.answer || null, meta: cap.meta || null, deck: cap.deck || null,
     }));
   },
   putInk(cap) { return this.write('ink', t => t.objectStore('ink').put(cap.strokes, cap.id)); },
@@ -206,6 +207,7 @@ async function restore() {
     const cap = makeCap({
       id: r.id, num: r.num, order: pos(r), kind: r.kind || 'photo', page: r.page || null,
       blob: r.blob, w: r.w, h: r.h, thumb, teacher: r.teacher || null,
+      answer: r.answer || null, meta: r.meta || null, deck: r.deck || null,
       strokes: data.ink.get(r.id) || r.strokes || [],
     });
     S.captures.push(cap);
@@ -246,7 +248,8 @@ function makeCap(f) {
 function ensureImg(cap) {
   if (cap.img) return Promise.resolve(cap.img);
   if (!cap.loading) {
-    cap.loading = loadImg(cap.blob).then(({ img, url }) => {
+    // a slide can have a second picture with the answers showing
+    cap.loading = loadImg(cap.showAns && cap.answer ? cap.answer : cap.blob).then(({ img, url }) => {
       cap.loading = null;
       if (cap.dead) { URL.revokeObjectURL(url); return null; }
       cap.img = img; cap.url = url;
@@ -387,25 +390,42 @@ async function openPdf(file, teacherFile) {
       page.cleanup();
     }
     if (teacherFile) {
+      // The partner file has two pages for every slide: the slide with answers showing,
+      // then the teacher's notes. Its title lists each slide's phase and name.
       try {
         const tt = pdfjs.getDocument({ data: new Uint8Array(await teacherFile.arrayBuffer()), standardFontDataUrl: new URL('vendor/pdfjs/standard_fonts/', location.href).href });
         const tp = await tt.promise;
-        if (tp.numPages === added.length) {
-          for (let n = 1; n <= tp.numPages; n++) {
-            busy('Adding teacher notes… ' + n + ' of ' + tp.numPages);
+        let info = null;
+        try {
+          const t = ((await tp.getMetadata()).info || {}).Title || '';
+          if (t.startsWith('MC1')) info = JSON.parse(t.slice(3));
+        } catch (_) {}
+        const slides = (info && info.slides) || [];
+        if (tp.numPages === added.length * 2) {
+          const deck = Date.now().toString(36);
+          const draw = async (n, edge, byWidth) => {
             const page = await tp.getPage(n);
             const base = page.getViewport({ scale: 1 });
-            const vp = page.getViewport({ scale: TEACH_W / base.width });
+            const vp = page.getViewport({ scale: edge / (byWidth ? base.width : Math.max(base.width, base.height)) });
             c.width = Math.round(vp.width); c.height = Math.round(vp.height);
             const x = c.getContext('2d');
             x.fillStyle = '#fff';
             x.fillRect(0, 0, c.width, c.height);
             await page.render({ canvasContext: x, viewport: vp }).promise;
-            added[n - 1].teacher = await canvasToBlob(c, 'image/jpeg', 0.9);
-            DB.putCap(added[n - 1]);
             page.cleanup();
+            return canvasToBlob(c, 'image/jpeg', 0.9);
+          };
+          for (let i = 0; i < added.length; i++) {
+            busy('Adding answers and teacher notes… ' + (i + 1) + ' of ' + added.length);
+            const cap = added[i], sl = slides[i] || null;
+            if (!sl || sl[2]) cap.answer = await draw(2 * i + 1, Math.max(cap.w, cap.h), false);
+            cap.teacher = await draw(2 * i + 2, TEACH_W, true);
+            cap.deck = deck;
+            if (sl) cap.meta = { ph: sl[0], title: String(sl[1]).replace(/\$/g, '') };
+            await DB.putCap(cap);
           }
-        } else console.warn('teacher notes skipped: page counts differ');
+          pagesChanged();
+        } else console.warn('teacher file skipped: it does not match the deck');
         tt.destroy().catch(() => {});
       } catch (e) { console.error(e); }
     }
@@ -675,6 +695,7 @@ class Pane {
     return {
       id: cap.id, fitted: this.fitted, z: this.s / this.fitScale(), cx, cy,
       slide: this.slideDx / this.w, live: !!(this.ink && this.ink.stroke),
+      ans: !!(cap.showAns && cap.answer),
     };
   }
   postLive() {   // the stroke being drawn right now, a few points at a time
@@ -1175,6 +1196,11 @@ const Board = {
       const cap = ps.id ? S.captures.find(c => c.id === ps.id) || null : null;
       if (ps.id && !cap) { missing = true; return; }
       if (cap && this.ink.has(cap.id)) cap.strokes = this.ink.get(cap.id);
+      if (cap && cap.answer && !!cap.showAns !== !!ps.ans) {   // answers were shown or hidden
+        cap.showAns = !!ps.ans;
+        releaseImg(cap);
+        ensureImg(cap).then(() => { if (p.cap === cap) p.render(); });
+      }
       if (p.cap !== cap) {
         p.cap = cap;
         p.ink = null;
@@ -1201,11 +1227,12 @@ const Board = {
           if (o && o.w === r.w && o.h === r.h && o.blob.size === r.blob.size) {
             old.delete(r.id);
             o.order = pos(r);
+            o.answer = r.answer || null;
             return o;
           }
           return makeCap({
             id: r.id, num: r.num, order: pos(r), kind: r.kind || 'photo', page: r.page || null,
-            blob: r.blob, w: r.w, h: r.h, thumb: r.thumb,
+            blob: r.blob, w: r.w, h: r.h, thumb: r.thumb, answer: r.answer || null,
             strokes: this.ink.get(r.id) || data.ink.get(r.id) || [],
           });
         });
@@ -1461,7 +1488,7 @@ function keepSlidesOnly() {
   if (S.split) toggleSplit();
   const slides = [];
   for (const c of S.captures) {
-    if (c.kind === 'slide') { c.strokes = []; c.undo = []; slides.push(c); }
+    if (c.kind === 'slide') { c.strokes = []; c.undo = []; if (c.showAns) { c.showAns = false; releaseImg(c); } slides.push(c); }
     else { c.dead = true; releaseImg(c); DB.delCap(c.id); }
   }
   DB.clearInk().then(pagesChanged);
@@ -1737,13 +1764,24 @@ const Save = {
  * the board copy has no such column, and the notes are not part of the page picture.
  * Careful: plain screen mirroring shows the whole iPad screen, notes included.
  */
+const PHASES = [['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8']];
 const Teach = {
   on: localStorage.getItem('bc.teach') !== '0',
-  url: null, shown: undefined,
+  url: null, shown: undefined, sig: '',
   any() { return S.captures.some(c => c.teacher); },
   toggle() {
     this.on = !this.on;
     localStorage.setItem('bc.teach', this.on ? '1' : '0');
+    this.update(true);
+  },
+  deckOf(cap) { return cap && cap.deck ? S.captures.filter(c => c.deck === cap.deck) : []; },
+  // show or hide the answers on the slide itself (the class sees this)
+  answers(cap) {
+    if (!cap || !cap.answer) return;
+    cap.showAns = !cap.showAns;
+    releaseImg(cap);
+    ensureImg(cap).then(() => renderCap(cap));
+    renderCap(cap);
     this.update(true);
   },
   update(force) {
@@ -1757,18 +1795,59 @@ const Teach = {
     if (box.hidden === show) box.hidden = !show;
     if (!show) return;
     const cap = activePane().cap || null;
-    if (!force && cap === this.shown) return;
-    this.shown = cap;
+    const sig = cap ? cap.id + (cap.showAns ? 'a' : '') + S.captures.length : '';
+    if (!force && cap === this.shown && sig === this.sig) return;
+    const newCap = cap !== this.shown;
+    this.shown = cap; this.sig = sig;
+
+    // phase strip, slide numbers, title, buttons
+    const deck = this.deckOf(cap);
+    const ph = cap && cap.meta ? cap.meta.ph : null;
+    const strip = $('#tcStrip');
+    strip.textContent = '';
+    if (deck.length) for (const [k, name, colour] of PHASES) {
+      const first = deck.find(c => c.meta && c.meta.ph === k);
+      if (!first) continue;
+      const b = document.createElement('button');
+      b.textContent = name;
+      b.style.background = colour;
+      b.className = k === ph ? 'cur' : '';
+      b.onclick = () => showInActive(first);
+      strip.append(b);
+    }
+    const dots = $('#tcDots');
+    dots.textContent = '';
+    const same = ph ? deck.filter(c => c.meta && c.meta.ph === ph) : [];
+    if (same.length > 1) same.forEach((c, n) => {
+      const b = document.createElement('button');
+      b.textContent = n + 1;
+      if (c === cap) { b.className = 'cur'; b.style.background = (PHASES.find(p => p[0] === ph) || [])[2] || '#444'; }
+      b.onclick = () => showInActive(c);
+      dots.append(b);
+    });
+    $('#tcNow').textContent = cap && cap.meta ? cap.meta.title : '';
+    const pane = activePane();
+    $('#tcBack').disabled = !pane.neighbor(-1);
+    $('#tcNext').disabled = !pane.neighbor(1);
+    const ans = $('#tcAns');
+    ans.hidden = !(cap && cap.answer);
+    ans.textContent = cap && cap.showAns ? 'Hide answers' : 'Show answers';
+    ans.classList.toggle('on', !!(cap && cap.showAns));
+
+    if (!newCap && !force) return;
     if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }
     const img = $('#teachImg');
     const has = !!(cap && cap.teacher);
     img.hidden = !has;
     $('#teachNone').hidden = has;
-    if (has) { this.url = URL.createObjectURL(cap.teacher); img.src = this.url; box.scrollTop = 0; }
+    if (has) { this.url = URL.createObjectURL(cap.teacher); img.src = this.url; if (newCap) $('#teachScroll').scrollTop = 0; }
     else img.removeAttribute('src');
   },
 };
-$('#teach').addEventListener('click', () => $('#teach').classList.toggle('wide'));   // tap to read it bigger
+$('#teachImg').addEventListener('click', () => $('#teach').classList.toggle('wide'));   // tap the notes to read them bigger
+$('#tcBack').onclick = () => go(-1);
+$('#tcNext').onclick = () => go(1);
+$('#tcAns').onclick = () => Teach.answers(activePane().cap);
 
 /* ------------------------------------------------------------- This week
  * Lists the PDFs in your "This Week" Google Drive folder and opens one as slides.

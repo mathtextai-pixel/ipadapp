@@ -245,9 +245,22 @@ body.board #stage.split .pane.active::after { display: none; }
 #wkLink { width: 100%; box-sizing: border-box; margin-top: 14px; padding: 12px; border-radius: 10px; border: 1px solid #555; background: #151515; color: #fff; font-size: 15px; }
 #weekSheet .row { flex: none; }
 
-/* Teacher notes: on the iPad only. The board copy never shows this. */
-#teach { flex: none; width: min(340px, 34vw); background: #fff; border-left: 3px solid #000; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+/* Teacher column: on the iPad only. The board copy never shows this. */
+#teach { flex: none; width: min(360px, 36vw); background: #1b2130; border-left: 3px solid #000; display: flex; flex-direction: column; min-height: 0; }
 #teach.wide { width: min(560px, 56vw); }
+#tcCtl { flex: none; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+#tcStrip, #tcDots, #tcRow { display: flex; gap: 6px; flex-wrap: wrap; }
+#tcStrip button { flex: 1; border: 0; border-radius: 9px; padding: 9px 4px; font-size: 14px; font-weight: 700; color: #fff; opacity: .45; }
+#tcStrip button.cur { opacity: 1; }
+#tcDots button { border: 1px solid #3a4256; background: #131826; color: #cfd6e6; border-radius: 8px; min-width: 34px; padding: 6px 0; font-size: 13px; font-weight: 700; }
+#tcDots button.cur { color: #fff; border-color: transparent; }
+#tcNow { color: #fff; font-weight: 700; font-size: 16px; line-height: 1.2; min-height: 1.2em; }
+#tcRow .btn { flex: 1; padding: 12px 6px; font-size: 15px; font-weight: 700; background: #131826; border: 1px solid #3a4256; white-space: nowrap; }
+#tcRow .btn:disabled { opacity: .35; }
+#tcAns { background: #c62828 !important; border-color: transparent !important; }
+#tcAns.on { background: #5a1a1a !important; }
+#tcAns[hidden] { display: none; }
+#teachScroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #fff; }
 #teach img { display: block; width: 100%; }
 #teachNone { color: #666; padding: 18px; font-size: 15px; }
 body.ui-hidden #teach, body.board #teach { display: none !important; }

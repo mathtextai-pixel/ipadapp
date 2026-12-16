@@ -83,7 +83,19 @@
       <div class="empty"><div>Tap a page in the tray below<br>to show it on this side.</div></div>
     </div>
   </main>
-  <aside id="teach" hidden><img id="teachImg" alt="Teacher notes for this slide"><div id="teachNone">No teacher notes for this page.</div></aside>
+  <aside id="teach" hidden>
+    <div id="tcCtl">
+      <div id="tcStrip"></div>
+      <div id="tcDots"></div>
+      <div id="tcNow"></div>
+      <div id="tcRow">
+        <button class="btn" id="tcBack">← Back</button>
+        <button class="btn" id="tcNext">Next →</button>
+        <button class="btn" id="tcAns">Show answers</button>
+      </div>
+    </div>
+    <div id="teachScroll"><img id="teachImg" alt="Teacher notes for this slide"><div id="teachNone">No teacher notes for this page.</div></div>
+  </aside>
   </div>
 
   <footer id="tray"><div id="thumbs"></div></footer>
