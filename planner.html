@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<title>Math Classroom Planner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta charset="utf-8">
+<style>
+  :root { --ink:#16181d; --muted:#667085; --line:#d9dde5; --bg:#f4f5f8; --card:#fff; --accent:#1e5fa8; --m6:#0f7b6c; --acc:#7b3fa0; --today:#fff7e0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 18px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  h1 { font-size: 19px; margin: 0 12px 0 0; }
+  #range { font-weight: 700; font-size: 17px; min-width: 190px; text-align: center; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); border-radius: 9px; padding: 8px 13px; cursor: pointer; color: var(--ink); }
+  button:hover { background: #eef1f6; }
+  button:disabled { opacity: .45; cursor: default; }
+  .spacer { flex: 1; }
+  #status { color: var(--muted); font-size: 13.5px; min-width: 90px; text-align: right; }
+  #status.err { color: #b42318; font-weight: 700; }
+  #warn { margin: 12px 18px 0; padding: 10px 14px; border-radius: 10px; background: #fff1f0; border: 1px solid #f3b5ae; color: #8a1c12; }
+  main { padding: 16px 18px 40px; overflow-x: auto; }
+  table { border-collapse: separate; border-spacing: 8px; width: 100%; min-width: 980px; table-layout: fixed; }
+  th { text-align: left; font-size: 13px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); padding: 0 4px; font-weight: 700; }
+  th.today { color: var(--ink); }
+  th small { display: block; font-size: 15px; letter-spacing: 0; text-transform: none; color: var(--ink); font-weight: 700; }
+  th.course { width: 118px; vertical-align: top; }
+  td.course { vertical-align: top; padding-top: 6px; }
+  td.course b { display: block; font-size: 16px; }
+  td.course .bar { height: 5px; width: 44px; border-radius: 3px; margin: 6px 0 10px; }
+  td.course button { font-size: 12.5px; padding: 6px 8px; width: 100%; }
+  td.cell { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px; vertical-align: top; }
+  td.cell.today { background: var(--today); border-color: #e9cf85; }
+  select, textarea { font: inherit; width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; background: #fff; color: var(--ink); }
+  select { font-weight: 700; }
+  select.empty { font-weight: 400; color: var(--muted); }
+  textarea { margin-top: 8px; resize: vertical; min-height: 58px; font-size: 14px; }
+  .info { margin: 8px 2px 0; font-size: 13px; color: #344054; }
+  .info .t { font-weight: 700; font-size: 14px; color: var(--ink); }
+  .info ol { margin: 4px 0 0; padding-left: 18px; }
+  .info .old { color: var(--muted); font-style: italic; margin-top: 3px; }
+  footer { padding: 0 18px 30px; color: var(--muted); font-size: 13.5px; }
+  footer a { color: var(--accent); }
+  @media print {
+    header button, #status, footer, td.course button { display: none !important; }
+    header { position: static; border: 0; padding: 0 0 8px; }
+    body { background: #fff; font-size: 11px; }
+    main { padding: 0; overflow: visible; }
+    table { min-width: 0; border-spacing: 4px; }
+    td.cell, td.cell.today { background: #fff; border-color: #999; }
+    select, textarea { border: 0; padding: 0; appearance: none; -webkit-appearance: none; resize: none; background: transparent; }
+    @page { size: landscape; margin: 10mm; }
+  }
+.warm{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;margin:4px 0}
+.warm label{display:flex;align-items:center;gap:3px;cursor:pointer}
+.warm label.none{color:#888}
+.warm i{font-style:normal;font-size:11px}
+@media print{.warm label.none{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Math Classroom Planner</h1>
+  <button id="prev" title="Previous week">←</button>
+  <div id="range"></div>
+  <button id="next" title="Next week">→</button>
+  <button id="thisWeek">This week</button>
+  <span class="spacer"></span>
+  <span id="status"></span>
+  <button id="print">Print</button>
+</header>
+<div id="warn" hidden></div>
+<main><table id="grid"></table></main>
+<footer>
+  Lessons planned for the current week show up in BoardCam's <b>This week</b> button, grouped by class and in day order.
+  The plan is saved in <a id="sheet" target="_blank" rel="noopener">this Google Sheet</a>.
+</footer>
+
+<script>
+// The courier link (it holds your key) is kept in this browser only. Open this page once as
+// planner.html#<your courier link>, or paste the link when asked.
+let LINK = localStorage.getItem('mc.courier') || '';
+const okLink = v => /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec\?key=\w+/.test(v);
+if (location.hash.length > 1) {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (okLink(h)) { LINK = h.replace(/&page=planner/, ''); localStorage.setItem('mc.courier', LINK); }
+  history.replaceState(null, '', location.pathname);
+}
+let BOOT = { week: '', courses: [], days: [], today: '' };
+const COLOURS = ['var(--m6)', 'var(--acc)', 'var(--accent)'];
+const $ = s => document.querySelector(s);
+let week = BOOT.week, lessons = [], cells = {}, warm = {}, pending = 0, loadSeq = 0;
+const timers = {};
+
+const run = async (fn, ...args) => {
+  const u = new URL(LINK);
+  u.searchParams.set('do', { plannerLoad: 'load', plannerSave: 'save', boot: 'boot' }[fn]);
+  ['week', 'day', 'course', 'lesson', 'note', 'puzzle', 'pod'].forEach((n, i) => { if (i < args.length) u.searchParams.set(n, String(args[i])); });
+  const r = await fetch(u.href, { redirect: 'follow' });
+  const j = await r.json();
+  if (!j || !j.ok) throw new Error((j && j.error) || 'bad answer');
+  return j.data;
+};
+
+function addDays(iso, n) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n, 12));
+  return t.toISOString().slice(0, 10);
+}
+function pretty(iso, long) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', long
+    ? { month: 'long', day: 'numeric', timeZone: 'UTC' } : { month: 'numeric', day: 'numeric', timeZone: 'UTC' });
+}
+function status(text, err) { const s = $('#status'); s.textContent = text; s.className = err ? 'err' : ''; }
+const byId = id => lessons.find(l => l.id === id);
+const forCourse = c => lessons.filter(l => c.grades.includes(l.grade));
+
+function esc(s) { return String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
+const plain = s => String(s || '').replace(/\$/g, '');
+
+function options(course, current) {
+  const list = forCourse(course);
+  let html = '<option value="">No lesson</option>';
+  let group = null;
+  for (const l of list) {
+    const g = 'Grade ' + l.grade + ' · Topic ' + l.topic + (l.topic_title ? ': ' + l.topic_title : '');
+    if (g !== group) { if (group !== null) html += '</optgroup>'; html += '<optgroup label="' + esc(g) + '">'; group = g; }
+    html += '<option value="' + esc(l.id) + '"' + (l.id === current ? ' selected' : '') + '>' + esc(l.lesson + '  ' + plain(l.title)) + '</option>';
+  }
+  if (group !== null) html += '</optgroup>';
+  if (current && !list.some(l => l.id === current)) html += '<option value="' + esc(current) + '" selected>' + esc(current) + ' (not in the lesson list)</option>';
+  return html;
+}
+function info(id) {
+  const l = byId(id);
+  if (!l) return '';
+  return '<div class="t">' + esc(plain(l.title)) + '</div>' +
+    (l.tools.length ? '<ol>' + l.tools.map(t => '<li>' + esc(plain(t)) + '</li>').join('') + '</ol>' : '') +
+    (l.format < 2 ? '<div class="old">Earlier-format lesson</div>' : '');
+}
+
+// the day's visual puzzle and POD: a tick puts it in front of the lesson in BoardCam
+function warmRow(k, cell) {
+  const w = warm[k] || {};
+  const box = (what, label, found, on) => '<label class="' + (found ? '' : 'none') + '" title="' + esc(found || 'None found for this date') + '">' +
+    '<input type="checkbox" data-w="' + what + '"' + (on !== false ? ' checked' : '') + '> ' + label + (found ? '' : ' <i>none yet</i>') + '</label>';
+  return '<div class="warm">' + box('puzzle', 'Puzzle', w.puzzle ? 'Visual puzzle found for this date' : '', cell.puzzle) +
+    box('pod', 'POD', w.pod ? w.pod + (w.key ? ' (with answer key)' : ' (no answer key found)') : '', cell.pod) + '</div>';
+}
+
+function render() {
+  $('#range').textContent = pretty(week, true) + ' – ' + pretty(addDays(week, 4), true);
+  let html = '<tr><th class="course"></th>' + BOOT.days.map((d, i) => {
+    const iso = addDays(week, i);
+    return '<th class="' + (iso === BOOT.today ? 'today' : '') + '">' + d + '<small>' + pretty(iso) + '</small></th>';
+  }).join('') + '</tr>';
+  BOOT.courses.forEach((c, ci) => {
+    html += '<tr><td class="course"><b>' + esc(c.name) + '</b><div class="bar" style="background:' + COLOURS[ci % COLOURS.length] + '"></div>' +
+      '<button data-fill="' + ci + '" title="Fill the empty days after the first planned lesson with the lessons that come next">Fill the week →</button></td>';
+    for (let d = 1; d <= 5; d++) {
+      const cell = cells[c.name + '|' + d] || { lesson: '', note: '' };
+      const today = addDays(week, d - 1) === BOOT.today;
+      html += '<td class="cell' + (today ? ' today' : '') + '" data-c="' + ci + '" data-d="' + d + '">' +
+        '<select class="' + (cell.lesson ? '' : 'empty') + '" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' lesson') + '">' + options(c, cell.lesson) + '</select>' +
+        '<div class="info">' + info(cell.lesson) + '</div>' +
+        warmRow(c.name + '|' + d, cell) +
+        '<textarea placeholder="Notes (quiz, assembly, half day…)" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' notes') + '">' + esc(cell.note) + '</textarea></td>';
+    }
+    html += '</tr>';
+  });
+  $('#grid').innerHTML = html;
+}
+
+async function load() {
+  const seq = ++loadSeq;
+  status('Loading…');
+  try {
+    const r = await run('plannerLoad', week);
+    if (seq !== loadSeq) return;
+    lessons = r.lessons; cells = r.cells; warm = r.warm || {};
+    $('#sheet').href = r.sheetUrl;
+    $('#warn').hidden = !r.warn;
+    $('#warn').textContent = r.warn || '';
+    render();
+    status('');
+  } catch (e) { status('Could not load. Reload the page.', true); }
+}
+
+function save(ci, d, now) {
+  const c = BOOT.courses[ci], k = c.name + '|' + d, w = week;
+  clearTimeout(timers[w + k]);
+  timers[w + k] = setTimeout(async () => {
+    const cell = cells[k] || { lesson: '', note: '' };
+    pending++; status('Saving…');
+    try { await run('plannerSave', w, d, c.name, cell.lesson, cell.note, cell.puzzle !== false, cell.pod !== false); pending--; if (!pending) status('Saved'); }
+    catch (e) { pending--; status('Not saved. Check your connection and change it again.', true); }
+  }, now ? 0 : 700);
+}
+
+$('#grid').addEventListener('change', e => {
+  const td = e.target.closest('td.cell');
+  if (td && e.target.dataset.w) {
+    const ci = +td.dataset.c, d = +td.dataset.d, k = BOOT.courses[ci].name + '|' + d;
+    cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { [e.target.dataset.w]: e.target.checked });
+    save(ci, d, true);
+    return;
+  }
+  if (!td || e.target.tagName !== 'SELECT') return;
+  const ci = +td.dataset.c, d = +td.dataset.d, k = BOOT.courses[ci].name + '|' + d;
+  cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { lesson: e.target.value });
+  e.target.className = e.target.value ? '' : 'empty';
+  td.querySelector('.info').innerHTML = info(e.target.value);
+  save(ci, d, true);
+});
+$('#grid').addEventListener('input', e => {
+  const td = e.target.closest('td.cell');
+  if (!td || e.target.tagName !== 'TEXTAREA') return;
+  const ci = +td.dataset.c, d = +td.dataset.d, k = BOOT.courses[ci].name + '|' + d;
+  cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { note: e.target.value });
+  save(ci, d, false);
+});
+// "Fill the week": after the first planned lesson, put the next lessons on the empty days that follow
+$('#grid').addEventListener('click', e => {
+  const b = e.target.closest('[data-fill]');
+  if (!b) return;
+  const ci = +b.dataset.fill, c = BOOT.courses[ci], list = forCourse(c);
+  let at = -1, changed = 0;
+  for (let d = 1; d <= 5; d++) {
+    const k = c.name + '|' + d, cell = cells[k] || { lesson: '', note: '' };
+    if (cell.lesson) { at = list.findIndex(l => l.id === cell.lesson); continue; }
+    if (at < 0 || at + 1 >= list.length || cell.note) continue;   // a day with a note (quiz, half day) is left alone
+    at++;
+    cells[k] = Object.assign({}, cell, { lesson: list[at].id, note: '' });
+    save(ci, d, true);
+    changed++;
+  }
+  if (changed) render();
+  else status(at < 0 ? 'Pick the first lesson of the week, then fill.' : 'Nothing to fill.');
+});
+
+$('#prev').onclick = () => { week = addDays(week, -7); load(); };
+$('#next').onclick = () => { week = addDays(week, 7); load(); };
+$('#thisWeek').onclick = () => { week = BOOT.week; load(); };
+$('#print').onclick = () => window.print();
+window.addEventListener('beforeunload', e => { if (pending) { e.preventDefault(); e.returnValue = ''; } });
+async function start() {
+  if (!okLink(LINK)) {
+    const w = $('#warn');
+    w.hidden = false;
+    w.innerHTML = 'Paste your courier link (the one BoardCam uses) to open your plan on this browser: <input id="lk" size="50" autocomplete="off"> <button id="lkGo">Open</button>';
+    $('#lkGo').onclick = () => { const v = $('#lk').value.trim().replace(/&page=planner/, ''); if (okLink(v)) { LINK = v; localStorage.setItem('mc.courier', v); w.hidden = true; start(); } else $('#lk').value = ''; };
+    return;
+  }
+  status('Loading…');
+  try { BOOT = await run('boot'); week = BOOT.week; load(); }
+  catch (e) { status('Could not reach the courier. Check the link, or reload.', true); }
+}
+start();
+</script>
+</body>
+</html>
