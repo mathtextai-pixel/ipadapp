@@ -58,6 +58,9 @@
       <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M12 5v14"/></svg>Side by side
     </button>
     <span class="spacer"></span>
+    <button class="tb" data-act="teach" hidden title="Teacher notes for this slide (only on the iPad, never on the board)">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M14 4v16M16.5 9h2M16.5 12h2"/></svg>Teacher
+    </button>
     <button class="tb" data-act="save" title="Save to Photos or Files">
       <svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>Save
     </button>
@@ -69,6 +72,7 @@
     </button>
   </header>
 
+  <div id="mid">
   <main id="stage">
     <div class="pane active" data-i="0">
       <canvas class="base"></canvas><canvas class="live"></canvas>
@@ -79,6 +83,8 @@
       <div class="empty"><div>Tap a page in the tray below<br>to show it on this side.</div></div>
     </div>
   </main>
+  <aside id="teach" hidden><img id="teachImg" alt="Teacher notes for this slide"><div id="teachNone">No teacher notes for this page.</div></aside>
+  </div>
 
   <footer id="tray"><div id="thumbs"></div></footer>
 </div>

@@ -13,6 +13,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const MAX_EDGE = 3200;           // longest side kept for a photo (px)
 const SLIDE_EDGE = 2400;         // longest side a PDF slide is drawn at (px)
+const TEACH_W = 1120;            // width a teacher-notes page is drawn at (px)
 const SIZES = [3, 6, 11];        // pen width on screen (px)
 const HL_FACTOR = 6;             // highlighter width = pen width × this
 const HL_COLOR = '#ffe600';
@@ -138,7 +139,7 @@ const DB = {
   putCap(cap) {
     return this.write('captures', t => t.objectStore('captures').put({
       id: cap.id, num: cap.num, order: cap.order, kind: cap.kind, page: cap.page,
-      blob: cap.blob, w: cap.w, h: cap.h, thumb: cap.thumb,
+      blob: cap.blob, w: cap.w, h: cap.h, thumb: cap.thumb, teacher: cap.teacher || null,
     }));
   },
   putInk(cap) { return this.write('ink', t => t.objectStore('ink').put(cap.strokes, cap.id)); },
@@ -204,7 +205,7 @@ async function restore() {
     }
     const cap = makeCap({
       id: r.id, num: r.num, order: pos(r), kind: r.kind || 'photo', page: r.page || null,
-      blob: r.blob, w: r.w, h: r.h, thumb,
+      blob: r.blob, w: r.w, h: r.h, thumb, teacher: r.teacher || null,
       strokes: data.ink.get(r.id) || r.strokes || [],
     });
     S.captures.push(cap);
@@ -346,7 +347,8 @@ function loadPdfjs() {
   return pdfjsLoading;
 }
 
-async function openPdf(file) {
+// `teacherFile`: an optional PDF with one page of teacher notes per slide, in the same order.
+async function openPdf(file, teacherFile) {
   if (S.captures.length) {
     const pick = await choose('Open these slides?', file.name, [
       { label: 'Start a new class with these slides', note: 'Clears the pages, photos and ink that are open now', value: 'new', primary: true },
@@ -357,6 +359,7 @@ async function openPdf(file) {
   }
   busy('Opening slides…');
   let count = 0, first = null, task = null;
+  const added = [];
   try {
     const pdfjs = await loadPdfjs();
     const data = new Uint8Array(await file.arrayBuffer());
@@ -379,8 +382,32 @@ async function openPdf(file) {
       await page.render({ canvasContext: x, viewport: vp }).promise;
       anchor = await addPage(c, c.width, c.height, { kind: 'slide', page: n, after: anchor, maxEdge: SLIDE_EDGE });
       first = first || anchor;
+      added.push(anchor);
       count++;
       page.cleanup();
+    }
+    if (teacherFile) {
+      try {
+        const tt = pdfjs.getDocument({ data: new Uint8Array(await teacherFile.arrayBuffer()), standardFontDataUrl: new URL('vendor/pdfjs/standard_fonts/', location.href).href });
+        const tp = await tt.promise;
+        if (tp.numPages === added.length) {
+          for (let n = 1; n <= tp.numPages; n++) {
+            busy('Adding teacher notes… ' + n + ' of ' + tp.numPages);
+            const page = await tp.getPage(n);
+            const base = page.getViewport({ scale: 1 });
+            const vp = page.getViewport({ scale: TEACH_W / base.width });
+            c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+            const x = c.getContext('2d');
+            x.fillStyle = '#fff';
+            x.fillRect(0, 0, c.width, c.height);
+            await page.render({ canvasContext: x, viewport: vp }).promise;
+            added[n - 1].teacher = await canvasToBlob(c, 'image/jpeg', 0.9);
+            DB.putCap(added[n - 1]);
+            page.cleanup();
+          }
+        } else console.warn('teacher notes skipped: page counts differ');
+        tt.destroy().catch(() => {});
+      } catch (e) { console.error(e); }
     }
     freeCanvas(c);
   } catch (e) {
@@ -1100,6 +1127,7 @@ let lastStateJson = '';
 // Called after every redraw. Sends what is on screen; ink rides along when it changed.
 function postState() {
   if (IS_BOARD) return;
+  Teach.update();
   const m = { t: 'state', split: S.split, panes: [] };
   for (const p of panes) {
     const ps = p.remoteState();
@@ -1313,6 +1341,7 @@ function updateToolUi() {
 }
 
 function updateButtons() {
+  Teach.update(true);
   const cap = activePane().cap;
   $('[data-act="undo"]').disabled = !(cap && cap.undo.length);
   $('[data-act="clearInk"]').disabled = !(cap && cap.strokes.length);
@@ -1702,6 +1731,45 @@ const Save = {
   },
 };
 
+/* --------------------------------------------------------- teacher notes
+ * Some decks come with a page of teacher notes for each slide (answers, hints,
+ * talking points). They show in a column on the iPad and are never sent to the board:
+ * the board copy has no such column, and the notes are not part of the page picture.
+ * Careful: plain screen mirroring shows the whole iPad screen, notes included.
+ */
+const Teach = {
+  on: localStorage.getItem('bc.teach') !== '0',
+  url: null, shown: undefined,
+  any() { return S.captures.some(c => c.teacher); },
+  toggle() {
+    this.on = !this.on;
+    localStorage.setItem('bc.teach', this.on ? '1' : '0');
+    this.update(true);
+  },
+  update(force) {
+    if (IS_BOARD) return;
+    const any = this.any();
+    const btn = $('[data-act="teach"]');
+    btn.hidden = !any;
+    btn.classList.toggle('on', any && this.on);
+    const box = $('#teach');
+    const show = any && this.on;
+    if (box.hidden === show) box.hidden = !show;
+    if (!show) return;
+    const cap = activePane().cap || null;
+    if (!force && cap === this.shown) return;
+    this.shown = cap;
+    if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }
+    const img = $('#teachImg');
+    const has = !!(cap && cap.teacher);
+    img.hidden = !has;
+    $('#teachNone').hidden = has;
+    if (has) { this.url = URL.createObjectURL(cap.teacher); img.src = this.url; box.scrollTop = 0; }
+    else img.removeAttribute('src');
+  },
+};
+$('#teach').addEventListener('click', () => $('#teach').classList.toggle('wide'));   // tap to read it bigger
+
 /* ------------------------------------------------------------- This week
  * Lists the PDFs in your "This Week" Google Drive folder and opens one as slides.
  * The list comes from a small Google Apps Script you deploy yourself (the "courier");
@@ -1717,6 +1785,13 @@ const Week = {
     const u = new URL(this.link());
     for (const k in extra) u.searchParams.set(k, extra[k]);
     return u.href;
+  },
+  isTeacher(it) { return /_Teacher\.pdf$/i.test(it.name); },
+  // the teacher-notes file that goes with a deck: same folder, same name plus _Teacher
+  partner(it) {
+    const want = it.name.replace(/\.pdf$/i, '_Teacher.pdf').toLowerCase();
+    const all = (this.saved() || {}).items || [];
+    return all.find(x => (x.group || '') === (it.group || '') && x.name.toLowerCase() === want) || null;
   },
   cacheKey(it) { return new URL('week-cache/' + encodeURIComponent(it.id) + '?m=' + encodeURIComponent(it.modified || ''), location.href).href; },
   async cache() { try { return await caches.open(this.CACHE); } catch (_) { return null; } },
@@ -1780,7 +1855,7 @@ const Week = {
     $('#wkRefresh').hidden = false;
     $('#wkList').hidden = false;
     const box = document.createDocumentFragment();
-    const items = (list && list.items) || [];
+    const items = ((list && list.items) || []).filter(it => !this.isTeacher(it));
     $('#wkMsg').textContent = msg || (list && !items.length ? 'The folder has no PDFs in it yet.' : '');
     const cache = await this.cache();
     const online = reachable && navigator.onLine !== false;
@@ -1803,39 +1878,38 @@ const Week = {
     }
     if (turn === this.turn) $('#wkList').replaceChildren(box);
   },
-  async pick(it) {
-    this.close();
-    let blob = null;
+  // the PDF as a Blob: from this iPad if it was opened before, else downloaded and kept
+  async get(it) {
     const cache = await this.cache();
     const key = this.cacheKey(it);
     try {
       const hit = cache && await cache.match(key);
-      if (hit) blob = await hit.blob();
+      if (hit) return await hit.blob();
     } catch (_) {}
-    if (!blob) {
-      busy('Getting ' + it.name + '…');
+    const j = await this.getJson({ id: it.id });
+    const bin = atob(j.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    if (cache) {
       try {
-        const j = await this.getJson({ id: it.id });
-        const bin = atob(j.data);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        blob = new Blob([bytes], { type: 'application/pdf' });
-        if (cache) {
-          try {
-            const prefix = key.split('?')[0];
-            for (const req of await cache.keys()) if (req.url.split('?')[0] === prefix) await cache.delete(req);   // older copy of the same file
-            await cache.put(key, new Response(blob, { headers: { 'content-type': 'application/pdf' } }));
-          } catch (e) { console.error(e); }
-        }
-      } catch (e) {
-        console.error(e);
-        busy(null);
-        toast('Could not get that deck. Check the Wi-Fi and try again.', 4000);
-        return;
-      }
-      busy(null);
+        const prefix = key.split('?')[0];
+        for (const req of await cache.keys()) if (req.url.split('?')[0] === prefix) await cache.delete(req);   // older copy of the same file
+        await cache.put(key, new Response(blob, { headers: { 'content-type': 'application/pdf' } }));
+      } catch (e) { console.error(e); }
     }
-    await openPdf(new File([blob], it.name, { type: 'application/pdf' }));
+    return blob;
+  },
+  async pick(it) {
+    this.close();
+    busy('Getting ' + it.name + '…');
+    let blob = null, notes = null;
+    try { blob = await this.get(it); } catch (e) { console.error(e); }
+    if (!blob) { busy(null); toast('Could not get that deck. Check the Wi-Fi and try again.', 4000); return; }
+    const mate = this.partner(it);
+    if (mate) { try { notes = await this.get(mate); } catch (e) { console.error(e); toast('Opened without teacher notes: could not get them.', 3500); } }
+    busy(null);
+    await openPdf(new File([blob], it.name, { type: 'application/pdf' }), notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null);
   },
 };
 $('#wkClose').onclick = () => Week.close();
@@ -1848,6 +1922,7 @@ function doAct(name) {
     case 'camera': Cam.open(); break;
     case 'openPdf': $('#filePdf').click(); break;
     case 'thisWeek': Week.open(); break;
+    case 'teach': Teach.toggle(); break;
     case 'weekLink': Week.askLink(); break;
     case 'import': $('#fileImport').click(); break;
     case 'blank': addBlank(); break;
