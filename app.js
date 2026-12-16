@@ -1947,7 +1947,7 @@ const Week = {
       const have = cache ? !!(await cache.match(this.cacheKey(it))) : false;
       const b = document.createElement('button');
       b.className = 'btn';
-      b.textContent = it.name.replace(/\.pdf$/i, '').replace(/_/g, ' ');
+      b.textContent = it.label || it.name.replace(/\.pdf$/i, '').replace(/_/g, ' ');   // the planner sends a label: day and lesson title
       const n = document.createElement('small');
       n.textContent = have ? 'On this iPad' : (it.size ? (it.size / 1048576).toFixed(1) + ' MB' : '');
       b.append(n);
