@@ -386,8 +386,93 @@ function drawTextSlide(c, bar, sub, text, colour) {
   lines.forEach((l, i) => x.fillText(l, M, top + i * size * 1.3));
 }
 
+// The day's opening slide: weekday and date, the school's day letter, what to get out,
+// anything on the school calendar, and one line just for fun.
+// o: { date: 'yyyy-mm-dd', letter, notes: [], getout, fun, group }
+function drawOpener(c, o) {
+  const W = 2400, H = 1350, M = 120, F = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const d = new Date(o.date + 'T12:00:00');
+  x.fillStyle = '#fffaf0'; x.fillRect(0, 0, W, H);
+  x.fillStyle = '#1f2937'; x.fillRect(0, 0, W, 105);
+  x.fillStyle = '#fff'; x.textBaseline = 'middle';
+  x.font = '700 46px ' + F; x.fillText('TODAY', 82, 55);
+  x.font = '400 34px ' + F; x.textAlign = 'right'; x.fillText(o.group || '', W - 82, 55); x.textAlign = 'left';
+  const fit = (text, size, weight, max) => {
+    do { x.font = weight + ' ' + size + 'px ' + F; size -= 4; } while (size > 30 && x.measureText(text).width > max);
+    return size + 4;
+  };
+  // weekday and date
+  x.textBaseline = 'alphabetic'; x.fillStyle = '#16181d';
+  const day = d.toLocaleDateString('en-US', { weekday: 'long' });
+  const date = d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  fit(day, 230, '800', W - 2 * M - 520); x.fillText(day, M, 380);
+  x.fillStyle = '#4b5563'; x.font = '600 110px ' + F; x.fillText(date, M + 6, 520);
+  // the day letter, in a badge
+  if (o.letter) {
+    const bx = W - M - 420, by = 190, bw = 420, bh = 330;
+    x.fillStyle = '#b5610f'; x.beginPath(); x.roundRect(bx, by, bw, bh, 44); x.fill();
+    x.fillStyle = '#fff'; x.textAlign = 'center';
+    x.font = '700 54px ' + F; x.fillText('DAY', bx + bw / 2, by + 84);
+    x.font = '800 190px ' + F; x.fillText(o.letter, bx + bw / 2, by + 270);
+    x.textAlign = 'left';
+  }
+  // what to get out, then the school's notes for the day
+  let y = 690;
+  if (o.getout) {
+    x.fillStyle = '#0f7b6c'; x.font = '700 50px ' + F; x.fillText('GET OUT', M + 6, y);
+    x.fillStyle = '#16181d'; fit(o.getout, 96, '700', W - 2 * M); x.fillText(o.getout, M + 6, y + 110);
+    y += 220;
+  }
+  const notes = (o.notes || []).slice(0, 3);
+  if (notes.length) {
+    const line = notes.join('   ·   ');
+    x.fillStyle = '#6b7280'; fit(line, 54, '500', W - 2 * M); x.fillText(line, M + 6, y + 10);
+  }
+  // one line for fun, in a speech bubble along the bottom
+  if (o.fun) {
+    const bx = M, bw = W - 2 * M, bh = 250, by = H - bh - 80, pad = 60;
+    x.fillStyle = '#fff'; x.strokeStyle = '#1f2937'; x.lineWidth = 7;
+    x.beginPath(); x.roundRect(bx, by, bw, bh, 50); x.fill(); x.stroke();
+    x.fillStyle = '#16181d'; x.textBaseline = 'middle';
+    let size = 76, lines;
+    for (;;) {
+      x.font = '600 ' + size + 'px ' + F;
+      lines = [];
+      let cur = '';
+      for (const w of o.fun.split(/\s+/)) {
+        const t = cur ? cur + ' ' + w : w;
+        if (cur && x.measureText(t).width > bw - 2 * pad) { lines.push(cur); cur = w; } else cur = t;
+      }
+      lines.push(cur);
+      if (size <= 40 || (lines.length * size * 1.25 <= bh - 50 && lines.every(l => x.measureText(l).width <= bw - 2 * pad))) break;
+      size -= 4;
+    }
+    const top = by + bh / 2 - (lines.length - 1) * size * 1.25 / 2;
+    lines.forEach((l, i) => x.fillText(l, bx + pad, top + i * size * 1.25));
+  }
+}
+
+// One line for the day from fun.json: a line tied to the date if there is one, else the
+// next in the list, a new one each school day.
+let funData = null;
+async function funLine(iso) {
+  try {
+    if (!funData) funData = await (await fetch('./fun.json')).json();
+    const fixed = (funData.dates || {})[iso.slice(5)];
+    if (fixed) return fixed;
+    const lines = funData.lines || [];
+    if (!lines.length) return '';
+    const days = Math.round((Date.parse(iso + 'T12:00:00Z') - Date.parse('2026-08-31T12:00:00Z')) / 864e5);   // a Monday
+    const n = Math.floor(days / 7) * 5 + Math.min(4, ((days % 7) + 7) % 7);
+    return lines[((n % lines.length) + lines.length) % lines.length];
+  } catch (_) { return ''; }
+}
+
 // post: a text slide to put after the slides: { title, sub, text } (the day's homework).
-async function openPdf(file, teacherFile, pre, post) {
+// open: the day's opening slide, drawn first (see drawOpener).
+async function openPdf(file, teacherFile, pre, post, open) {
   if (S.captures.length) {
     const pick = await choose('Open these slides?', file ? file.name : 'Warm-up', [
       { label: 'Start a new class with these slides', note: 'Clears the pages, photos and ink that are open now', value: 'new', primary: true },
@@ -442,6 +527,16 @@ async function openPdf(file, teacherFile, pre, post) {
         }
       } finally { t.destroy().catch(() => {}); }
     };
+    if (open && open.date) {
+      try {
+        drawOpener(c, open);
+        anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
+        anchor.meta = { ph: 'open', title: 'Today' };
+        warm.push(anchor);
+        first = first || anchor;
+        count++;
+      } catch (e) { console.error(e); }
+    }
     for (const part of (pre || [])) {
       busy('Adding ' + part.title + '…');
       try {
@@ -1858,7 +1953,7 @@ const Save = {
  * the board copy has no such column, and the notes are not part of the page picture.
  * Careful: plain screen mirroring shows the whole iPad screen, notes included.
  */
-const PHASES = [['warm', 'Warm-up', '#a3325a'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569'], ['hw', 'Homework', '#8a5a00']];
+const PHASES = [['open', 'Today', '#1f2937'], ['warm', 'Warm-up', '#a3325a'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569'], ['hw', 'Homework', '#8a5a00']];
 const Teach = {
   on: localStorage.getItem('bc.teach') !== '0',
   url: null, shown: undefined, sig: '',
@@ -2096,7 +2191,8 @@ const Week = {
     busy(null);
     const post = it.hw ? { title: 'Homework', sub: [it.day, it.group].filter(Boolean).join(' · '), text: it.hw } : null;
     if (only && !pre.length && !post) { busy(null); toast('Could not get the warm-up. Check the Wi-Fi and try again.', 4000); return; }
-    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post);
+    const open = it.open && it.open.date ? Object.assign({}, it.open, { group: it.group || '', fun: await funLine(it.open.date) }) : null;
+    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post, open);
   },
 };
 $('#wkClose').onclick = () => Week.close();
