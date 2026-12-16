@@ -1423,7 +1423,7 @@ const Board = {
     else if (m.t === 'pages') { clearTimeout(this.timer); this.timer = setTimeout(() => this.reload(), 120); }
     else if (m.t === 'live' && panes[m.i]) panes[m.i].remoteLiveStroke(m);
     else if (m.t === 'laser' && panes[m.i]) panes[m.i].remoteLaser(m);
-    else if (m.t === 'timer') { Timer.end = m.end; Timer.run(); }
+    else if (m.t === 'timer') { Timer.end = m.end; Timer.held = m.held || 0; Timer.run(); }
   },
 
   apply(m) {
@@ -2087,15 +2087,48 @@ const Teach = {
     else img.removeAttribute('src');
   },
 };
-/* A countdown in the corner of the slide, on the iPad and on the board. Started from the
-   presenter panel; the board copy is told when it ends, and both count down on their own. */
+/* A countdown in the corner of the page, on the iPad and on the board, over slides, photos and the
+   camera pages alike. Started from the Timer button in the toolbar (or the presenter panel); the board
+   copy is told when it ends, or how much is left while paused, and both count down on their own. */
 const Timer = {
-  end: 0, mins: 0, tick: 0,
+  end: 0, held: 0, mins: 0, tick: 0, rang: true, audio: null,
+  post() { Link.post({ t: 'timer', end: this.end, held: this.held }); },
   set(mins) {
-    this.mins = mins;
+    this.mins = mins; this.held = 0; this.rang = !mins;
     this.end = mins ? Date.now() + mins * 60000 : 0;
-    Link.post({ t: 'timer', end: this.end });
-    this.run();
+    if (mins) this.wake();
+    this.post(); this.run();
+  },
+  add(mins) {   // more time, running or paused; after "Time!" it starts a fresh count
+    if (this.held) this.held += mins * 60000;
+    else if (this.end > Date.now()) this.end += mins * 60000;
+    else return this.set(mins);
+    this.post(); this.run();
+  },
+  pause() {
+    if (this.held) { this.end = Date.now() + this.held; this.held = 0; }
+    else if (this.end > Date.now()) { this.held = this.end - Date.now(); this.end = 0; }
+    else return;
+    this.post(); this.run();
+  },
+  /* iPad only plays sound started by a tap, so the sound is set up when the timer is started */
+  wake() {
+    if (IS_BOARD) return;
+    try { this.audio = this.audio || new (window.AudioContext || window.webkitAudioContext)(); this.audio.resume(); } catch (_) {}
+  },
+  ring() {
+    const a = this.audio;
+    if (IS_BOARD || !a) return;
+    try {
+      [0, 0.35, 0.7].forEach(t => {
+        const o = a.createOscillator(), g = a.createGain();
+        o.frequency.value = 880; o.connect(g); g.connect(a.destination);
+        g.gain.setValueAtTime(0.0001, a.currentTime + t);
+        g.gain.exponentialRampToValueAtTime(0.5, a.currentTime + t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + t + 0.28);
+        o.start(a.currentTime + t); o.stop(a.currentTime + t + 0.3);
+      });
+    } catch (_) {}
   },
   run() {
     clearInterval(this.tick);
@@ -2104,7 +2137,7 @@ const Timer = {
   },
   draw() {
     const el = $('#timer');
-    const left = this.end ? this.end - Date.now() : null;
+    const left = this.held ? this.held : (this.end ? this.end - Date.now() : null);
     if (left === null || left < -15000) {   // "Time!" stays up for 15 seconds
       if (this.end) { this.end = 0; this.mins = 0; clearInterval(this.tick); }
       el.hidden = true;
@@ -2112,12 +2145,33 @@ const Timer = {
       const secs = Math.max(0, Math.ceil(left / 1000));
       el.hidden = false;
       el.textContent = left <= 0 ? 'Time!' : Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
-      el.className = left <= 0 ? 'done' : (secs <= 10 ? 'low' : '');
+      el.className = left <= 0 ? 'done' : (this.held ? 'held' : (secs <= 10 ? 'low' : ''));
+      if (left <= 0 && !this.rang) { this.rang = true; this.ring(); }
     }
-    for (const b of document.querySelectorAll('#tcTimer button')) b.classList.toggle('cur', !!this.end && +b.dataset.min === this.mins && this.mins > 0);
+    const on = !!(this.end || this.held);
+    for (const b of document.querySelectorAll('#tcTimer button')) b.classList.toggle('cur', on && +b.dataset.min === this.mins && this.mins > 0);
+    const tb = document.querySelector('[data-menu="menuTimer"]');
+    if (tb) {
+      tb.classList.toggle('on', on);
+      $('#tmPause').textContent = this.held ? 'Resume' : 'Pause';
+      for (const id of ['#tmPause', '#tmStop']) $(id).disabled = !on;
+    }
   },
 };
 $('#tcTimer').addEventListener('click', e => { const b = e.target.closest('button'); if (b) Timer.set(+b.dataset.min); });
+$('#menuTimer').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  const k = b.dataset.timer;
+  if (k === 'pause') { Timer.pause(); return; }          // stays open, to resume with one more tap
+  closeMenus();
+  if (k === 'stop') Timer.set(0);
+  else if (k === 'add') Timer.add(1);
+  else if (k === 'other') {
+    const v = parseFloat(prompt('How many minutes?', '3'));
+    if (v > 0 && v <= 180) Timer.set(v);
+  } else Timer.set(+k);
+});
 $('#teachImg').addEventListener('click', () => $('#teach').classList.toggle('wide'));   // tap the notes to read them bigger
 $('#tcBack').onclick = () => go(-1);
 $('#tcNext').onclick = () => go(1);
@@ -2451,7 +2505,7 @@ if (IS_BOARD) {
   // a board copy just started: tell it everything again
   Link.on(m => {
     if (m.t !== 'hello') return;
-    if (Timer.end) Link.post({ t: 'timer', end: Timer.end });
+    if (Timer.end || Timer.held) Timer.post();
     panes.forEach(p => (p.sentInk = null));
     lastStateJson = '';
     pagesChanged();

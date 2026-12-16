@@ -274,3 +274,11 @@ body.board #stage.split .pane.active::after { display: none; }
 #teachNone { color: #666; padding: 18px; font-size: 15px; }
 body.ui-hidden #teach, body.board #teach { display: none !important; }
 .tb[hidden] { display: none; }
+
+/* the Timer menu: minutes in a grid, then the controls */
+#menuTimer { min-width: 230px; }
+#menuTimer .tmgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px 6px 6px; }
+#menuTimer .tmgrid button { justify-content: center; background: #333; border-radius: 9px; font-size: 19px; font-weight: 800; padding: 12px 0; }
+#menuTimer .tmgrid button::after { content: " min"; font-size: 11px; font-weight: 600; opacity: .7; margin-left: 3px; }
+#timer.held { background: rgba(75, 85, 99, .92); }
+#timer.held::after { content: " paused"; font-size: .3em; font-weight: 700; vertical-align: middle; }
