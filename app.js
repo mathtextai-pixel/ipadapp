@@ -1,5 +1,6 @@
 /* BoardCam — run class from one screen: your slides, photos of student work,
  * and ink on top of both. Everything stays on this iPad. Nothing is uploaded.
+ * (The optional "This week" button only downloads decks from a link you set.)
  *
  * A "page" (called cap in the code) is a slide from a PDF, a photo, or a blank page.
  */
@@ -1701,11 +1702,153 @@ const Save = {
   },
 };
 
+/* ------------------------------------------------------------- This week
+ * Lists the PDFs in your "This Week" Google Drive folder and opens one as slides.
+ * The list comes from a small Google Apps Script you deploy yourself (the "courier");
+ * its link, which includes a key, is pasted in once and kept on this iPad.
+ * BoardCam only downloads from that link. It never uploads anything.
+ * Decks you have opened are kept on the iPad so they still open without Wi-Fi.
+ */
+const Week = {
+  LINK: 'bc.weekLink', LIST: 'bc.weekList', CACHE: 'boardcam-week',
+  link() { return localStorage.getItem(this.LINK) || ''; },
+  saved() { try { return JSON.parse(localStorage.getItem(this.LIST) || 'null'); } catch (_) { return null; } },
+  url(extra) {
+    const u = new URL(this.link());
+    for (const k in extra) u.searchParams.set(k, extra[k]);
+    return u.href;
+  },
+  cacheKey(it) { return new URL('week-cache/' + encodeURIComponent(it.id) + '?m=' + encodeURIComponent(it.modified || ''), location.href).href; },
+  async cache() { try { return await caches.open(this.CACHE); } catch (_) { return null; } },
+  async getJson(extra) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 30000);
+    try {
+      const res = await fetch(this.url(extra), { redirect: 'follow', signal: ctl.signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const j = await res.json();
+      if (!j || !j.ok) throw new Error((j && j.error) || 'bad answer');
+      return j;
+    } finally { clearTimeout(timer); }
+  },
+
+  open() {
+    $('#weekSheet').hidden = false;
+    if (!this.link()) return this.askLink();
+    this.show(this.saved(), 'Checking your folder…');
+    this.refresh();
+  },
+  close() { $('#weekSheet').hidden = true; },
+  askLink() {
+    $('#weekSheet').hidden = false;
+    $('#wkTitle').textContent = 'This week link';
+    $('#wkMsg').textContent = 'Paste the link from your courier script. You only do this once on each iPad.';
+    $('#wkLinkBox').hidden = false;
+    $('#wkList').hidden = true;
+    $('#wkRefresh').hidden = true;
+    $('#wkLink').value = this.link();
+  },
+  saveLink() {
+    const v = $('#wkLink').value.trim();
+    if (!v) { localStorage.removeItem(this.LINK); localStorage.removeItem(this.LIST); this.close(); toast('This week link removed.'); return; }
+    let ok = false;
+    try { ok = new URL(v).protocol === 'https:'; } catch (_) {}
+    if (!ok) { $('#wkMsg').textContent = 'That does not look like a link. It should start with https://'; return; }
+    localStorage.setItem(this.LINK, v);
+    localStorage.removeItem(this.LIST);
+    this.open();
+  },
+  async refresh() {
+    try {
+      const j = await this.getJson({});
+      const list = { title: j.title || 'This week', items: j.items || [], at: Date.now() };
+      localStorage.setItem(this.LIST, JSON.stringify(list));
+      if (!$('#weekSheet').hidden && $('#wkLinkBox').hidden) this.show(list, '');
+    } catch (e) {
+      console.error(e);
+      if (!$('#weekSheet').hidden && $('#wkLinkBox').hidden) {
+        const old = this.saved();
+        this.show(old, old ? 'Could not reach your folder. Showing the last list; decks already opened on this iPad still work.'
+                           : 'Could not reach your folder. Check the Wi-Fi, or check the link under More → This week link.', false);
+      }
+    }
+  },
+  async show(list, msg, reachable = true) {
+    const turn = this.turn = (this.turn || 0) + 1;   // a newer call wins
+    $('#wkTitle').textContent = (list && list.title) || 'This week';
+    $('#wkLinkBox').hidden = true;
+    $('#wkRefresh').hidden = false;
+    $('#wkList').hidden = false;
+    const box = document.createDocumentFragment();
+    const items = (list && list.items) || [];
+    $('#wkMsg').textContent = msg || (list && !items.length ? 'The folder has no PDFs in it yet.' : '');
+    const cache = await this.cache();
+    const online = reachable && navigator.onLine !== false;
+    let group = null;
+    for (const it of items) {
+      if ((it.group || '') !== group) {
+        group = it.group || '';
+        if (group) { const h = document.createElement('h4'); h.textContent = group; box.append(h); }
+      }
+      const have = cache ? !!(await cache.match(this.cacheKey(it))) : false;
+      const b = document.createElement('button');
+      b.className = 'btn';
+      b.textContent = it.name.replace(/\.pdf$/i, '').replace(/_/g, ' ');
+      const n = document.createElement('small');
+      n.textContent = have ? 'On this iPad' : (it.size ? (it.size / 1048576).toFixed(1) + ' MB' : '');
+      b.append(n);
+      b.disabled = !have && !online;
+      b.onclick = () => this.pick(it);
+      box.append(b);
+    }
+    if (turn === this.turn) $('#wkList').replaceChildren(box);
+  },
+  async pick(it) {
+    this.close();
+    let blob = null;
+    const cache = await this.cache();
+    const key = this.cacheKey(it);
+    try {
+      const hit = cache && await cache.match(key);
+      if (hit) blob = await hit.blob();
+    } catch (_) {}
+    if (!blob) {
+      busy('Getting ' + it.name + '…');
+      try {
+        const j = await this.getJson({ id: it.id });
+        const bin = atob(j.data);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blob = new Blob([bytes], { type: 'application/pdf' });
+        if (cache) {
+          try {
+            const prefix = key.split('?')[0];
+            for (const req of await cache.keys()) if (req.url.split('?')[0] === prefix) await cache.delete(req);   // older copy of the same file
+            await cache.put(key, new Response(blob, { headers: { 'content-type': 'application/pdf' } }));
+          } catch (e) { console.error(e); }
+        }
+      } catch (e) {
+        console.error(e);
+        busy(null);
+        toast('Could not get that deck. Check the Wi-Fi and try again.', 4000);
+        return;
+      }
+      busy(null);
+    }
+    await openPdf(new File([blob], it.name, { type: 'application/pdf' }));
+  },
+};
+$('#wkClose').onclick = () => Week.close();
+$('#wkRefresh').onclick = () => { $('#wkMsg').textContent = 'Checking your folder…'; Week.refresh(); };
+$('#wkSave').onclick = () => Week.saveLink();
+
 /* ----------------------------------------------------------------- wiring */
 function doAct(name) {
   switch (name) {
     case 'camera': Cam.open(); break;
     case 'openPdf': $('#filePdf').click(); break;
+    case 'thisWeek': Week.open(); break;
+    case 'weekLink': Week.askLink(); break;
     case 'import': $('#fileImport').click(); break;
     case 'blank': addBlank(); break;
     case 'size': S.sizeIdx = (S.sizeIdx + 1) % SIZES.length; updateToolUi(); break;

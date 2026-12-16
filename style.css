@@ -234,3 +234,12 @@ body.board, body.board #stage { background: #000; }
 body.board #toolbar, body.board #tray, body.board #trayTab, body.board #showUi,
 body.board .empty, body.board #toast, body.board .menu, body.board .sheet, body.board #camera { display: none !important; }
 body.board #stage.split .pane.active::after { display: none; }
+
+/* This week */
+#weekSheet .card { width: min(560px, 94vw); max-height: 88vh; display: flex; flex-direction: column; }
+#wkList { overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; text-align: left; }
+#wkList h4 { margin: 8px 2px 0; font-size: 12.5px; letter-spacing: .06em; text-transform: uppercase; color: #9a9a9a; font-weight: 600; }
+#wkList .btn { text-align: left; }
+#wkList .btn:disabled { opacity: .4; }
+#wkLink { width: 100%; box-sizing: border-box; margin-top: 14px; padding: 12px; border-radius: 10px; border: 1px solid #555; background: #151515; color: #fff; font-size: 15px; }
+#weekSheet .row { flex: none; }

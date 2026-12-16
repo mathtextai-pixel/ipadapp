@@ -23,6 +23,9 @@
     <button class="tb" data-act="openPdf" title="Open your slides (PDF)">
       <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M12 17v3M8 20h8M7 8h6M7 11h10"/></svg>Slides
     </button>
+    <button class="tb" data-act="thisWeek" title="This week's decks from your Drive folder">
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>This week
+    </button>
     <span class="sep"></span>
     <button class="swatch" data-color="#e53935" style="--c:#e53935" title="Red pen"></button>
     <button class="swatch" data-color="#1e63d6" style="--c:#1e63d6" title="Blue pen"></button>
@@ -125,8 +128,25 @@
   <button data-act="scribble"><svg viewBox="0 0 24 24"><path d="M4 16c2-6 3-6 4-1s2 5 4-1 3-6 4-1 2 4 4 0"/></svg><span id="scribbleLabel">Scribble: on</span></button>
   <button data-act="trayAuto"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 15h18"/></svg><span id="trayLabel">Page strip: auto-hide</span></button>
   <button data-act="finger"><svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v7.5c0 4-2.7 6.5-6 6.5-2.3 0-3.6-1-5.2-3.5l-1.9-3a1.5 1.5 0 0 1 2.5-1.6L8 13"/></svg><span id="fingerLabel">Finger: move</span></button>
+  <button data-act="weekLink"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>This week link…</button>
   <hr>
   <button data-act="newClass" class="danger"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>New class…</button>
+</div>
+
+<div class="sheet" id="weekSheet" hidden>
+  <div class="card">
+    <h3 id="wkTitle">This week</h3>
+    <p id="wkMsg"></p>
+    <div id="wkLinkBox" hidden>
+      <input id="wkLink" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec?key=…">
+      <div class="row"><button class="btn primary" id="wkSave">Save link</button></div>
+    </div>
+    <div id="wkList" class="col"></div>
+    <div class="row">
+      <button class="btn" id="wkRefresh">Refresh</button>
+      <button class="btn" id="wkClose">Close</button>
+    </div>
+  </div>
 </div>
 
 <div class="sheet" id="chooser" hidden>

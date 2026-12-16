@@ -6,7 +6,8 @@ Run class from one iPad screen: open your slides, snap student work, and write o
 
 ## Privacy
 
-Slides and photos stay on the iPad and are never uploaded anywhere. This repository
+Slides and photos stay on the iPad and are never uploaded anywhere. The optional **This week**
+button only downloads your own deck PDFs from a link you paste in once; it sends nothing but that request. This repository
 holds only the app's code. BoardCam keeps a copy of your pages and markings in the
 iPad's own browser storage, so they are still there after the iPad locks, you switch
 apps, or you close BoardCam. **More → New class** erases them from the iPad. **Save**
@@ -23,6 +24,7 @@ sends the current page (with your markings) to Photos or Files.
 | Do this | To |
 | --- | --- |
 | **Slides** | Open a PDF of your deck from the Files picker (Google Drive, iCloud, On My iPad). Each page becomes a slide |
+| **This week** | Pick a deck from your *This Week* Google Drive folder, with no Files picker. The first time, paste the link from your courier script (set-up is in the `math-classroom` repository, `courier/README.md`). A deck you have opened once stays on the iPad and opens without Wi-Fi. **More → This week link…** changes or removes the link |
 | **Camera** → big white button | Snap as many photos as you like, then tap **Done**. Photos go in right after the page you were on |
 | Apple Pencil | Write, circle, check |
 | One finger, swipe left/right | Next / previous page, at normal size or zoomed out. Arrow keys and presentation clickers work too |
