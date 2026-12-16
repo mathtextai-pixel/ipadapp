@@ -110,6 +110,7 @@ const run = async (fn, ...args) => {
   const r = await fetch(u.href, { redirect: 'follow' });
   const j = await r.json();
   if (!j || !j.ok) throw new Error((j && j.error) || 'bad answer');
+  if (j.data === undefined) throw new Error('the Courier script is an older version that does not know this button yet. Paste the newest Code.gs into it, then Deploy → Manage deployments → pencil → New version → Deploy');
   return j.data;
 };
 
