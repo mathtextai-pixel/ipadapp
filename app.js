@@ -2110,9 +2110,12 @@ const Timer = {
     if (mins) this.wake();
     this.post(); this.run();
   },
-  add(mins) {   // more time, running or paused; after "Time!" it starts a fresh count
-    if (this.held) this.held += mins * 60000;
-    else if (this.end > Date.now()) this.end += mins * 60000;
+  add(mins) {   // more or less time, running or paused; after "Time!" adding starts a fresh count
+    const ms = mins * 60000;
+    const left = this.held || (this.end > Date.now() ? this.end - Date.now() : 0);
+    if (ms < 0 && left + ms < 1000) return;   // taking a minute off never ends the timer; Stop does that
+    if (this.held) this.held += ms;
+    else if (left) this.end += ms;
     else return this.set(mins);
     this.post(); this.run();
   },
@@ -2169,7 +2172,11 @@ const Timer = {
     }
   },
 };
-$('#tcTimer').addEventListener('click', e => { const b = e.target.closest('button'); if (b) Timer.set(+b.dataset.min); });
+$('#tcTimer').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.add) Timer.add(+b.dataset.add); else Timer.set(+b.dataset.min);
+});
 $('#menuTimer').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
