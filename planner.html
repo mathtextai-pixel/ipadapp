@@ -60,7 +60,7 @@ textarea.hw{min-height:2.6em;border-left:3px solid #8a5a00}
 td.cell.test{border-color:#b42318;box-shadow:inset 0 3px 0 #b42318} td.cell.special{border-color:#7b3fa0;box-shadow:inset 0 3px 0 #7b3fa0}
 .extra{display:none} td.cell.special .extra{display:block}
 td.cell.test .info,td.cell.special .info{display:none}
-input.file{font:inherit;font-size:13px;width:100%;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-top:8px}
+textarea.files{min-height:2.2em;font-size:12px;border-left:3px solid #7b3fa0;white-space:pre;overflow-x:auto}
 #pods textarea{min-height:110px} #pods label{display:block;font-weight:700;font-size:14px;margin-top:10px}
 dialog#pods{border:0;border-radius:14px;padding:20px 22px;max-width:560px;width:calc(100% - 40px);box-shadow:0 20px 60px rgba(0,0,0,.3)}
 dialog#pods::backdrop{background:rgba(20,24,32,.45)}
@@ -188,10 +188,10 @@ function render() {
       const what = c.name + ' ' + BOOT.days[d - 1];
       html += '<td class="cell' + (today ? ' today' : '') + (cell.type ? ' ' + cell.type : '') + '" data-c="' + ci + '" data-d="' + d + '">' +
         '<select class="' + (cell.lesson || cell.type ? '' : 'empty') + '" aria-label="' + esc(what + ' lesson') + '">' + options(c, cell.lesson, cell.type) + '</select>' +
-        '<div class="extra"><textarea data-f="directions" placeholder="Directions for the class (shown as a slide)" aria-label="' + esc(what + ' directions') + '">' + esc(cell.directions || '') + '</textarea>' +
-        '<input class="file" data-f="file" placeholder="Google Drive link to a PDF or Slides file" aria-label="' + esc(what + ' file') + '" value="' + esc(cell.file || '') + '"></div>' +
+        '<div class="extra"><textarea data-f="directions" placeholder="Directions for the class (shown as a slide)" aria-label="' + esc(what + ' directions') + '">' + esc(cell.directions || '') + '</textarea></div>' +
         '<div class="info">' + info(cell.lesson) + '</div>' +
         warmRow(c.name + '|' + d, cell) +
+        '<textarea class="files" data-f="file" rows="' + Math.max(1, String(cell.file || '').split('\n').length) + '" placeholder="Files to show: Google Drive links, one per line" aria-label="' + esc(what + ' files') + '">' + esc(cell.file || '') + '</textarea>' +
         '<textarea class="hw" data-f="hw" placeholder="Homework" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' homework') + '">' + esc(cell.hw || '') + '</textarea>' +
         '<textarea data-note placeholder="' + notePh(cell.type) + '" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' notes') + '">' + esc(cell.note) + '</textarea></td>';
     }
@@ -247,8 +247,9 @@ $('#grid').addEventListener('change', e => {
 });
 $('#grid').addEventListener('input', e => {
   const td = e.target.closest('td.cell');
-  if (!td || (e.target.tagName !== 'TEXTAREA' && !e.target.classList.contains('file'))) return;
+  if (!td || e.target.tagName !== 'TEXTAREA') return;
   const ci = +td.dataset.c, d = +td.dataset.d, k = BOOT.courses[ci].name + '|' + d;
+  if (e.target.classList.contains('files')) e.target.rows = Math.max(1, e.target.value.split('\n').length);
   cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { [e.target.dataset.f || 'note']: e.target.value });
   save(ci, d, false);
 });

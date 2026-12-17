@@ -614,6 +614,17 @@ async function openPdf(file, teacherFile, pre, post, open, after) {
       page.cleanup();
     }
     for (const part of (after || [])) {
+      if (part.blob) {   // a file added to the day in the planner: it follows the lesson slides
+        busy('Adding ' + (part.name || part.title) + '…');
+        try {
+          await pagesOf(part.blob, async () => {
+            anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
+            anchor.meta = { ph: part.ph || 'extra', title: part.name || part.title };
+            warm.push(anchor); first = first || anchor; count++;
+          });
+        } catch (e) { console.error(e); toast('Could not add ' + (part.name || part.title) + '.', 3000); }
+        continue;
+      }
       if (!part.text) continue;
       drawTextSlide(c, part.title, sub, part.text, COL[part.ph] || COL.done, { mascot: true, date: day, list: true });
       anchor = await addPage(c, c.width, c.height, { kind: 'slide', after: anchor, maxEdge: SLIDE_EDGE });
@@ -2007,7 +2018,7 @@ const Save = {
  * the board copy has no such column, and the notes are not part of the page picture.
  * Careful: plain screen mirroring shows the whole iPad screen, notes included.
  */
-const PHASES = [['open', 'Today', '#1f2937'], ['warm', 'Warm-up', '#a3325a'], ['test', 'Test', '#b42318'], ['special', 'Activity', '#7b3fa0'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569'], ['done', 'Finished', '#0f7b6c'], ['hw', 'Homework', '#8a5a00']];
+const PHASES = [['open', 'Today', '#1f2937'], ['warm', 'Warm-up', '#a3325a'], ['test', 'Test', '#b42318'], ['special', 'Activity', '#7b3fa0'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569'], ['extra', 'Activity', '#7b3fa0'], ['done', 'Finished', '#0f7b6c'], ['hw', 'Homework', '#8a5a00']];
 const Teach = {
   on: localStorage.getItem('bc.teach') !== '0',
   url: null, shown: undefined, sig: '',
@@ -2273,7 +2284,7 @@ const Week = {
         if (group) { const h = document.createElement('h4'); h.textContent = group; box.append(h); }
       }
       const have = cache ? !!(await cache.match(this.cacheKey(it.id === 'none' && it.pre && it.pre[0] ? it.pre[0] : it))) : false;
-      const extra = (it.pre || []).map(p => p.title).filter(Boolean).concat(it.hw ? ['Homework'] : []);
+      const extra = (it.pre || []).map(p => p.title).filter(Boolean).concat((it.after || []).some(p => p.id && p.id !== 'text') ? ['Activity'] : [], it.hw ? ['Homework'] : []);
       const b = document.createElement('button');
       b.className = 'btn';
       b.textContent = it.label || it.name.replace(/\.pdf$/i, '').replace(/_/g, ' ');   // the planner sends a label: day and lesson title
@@ -2326,13 +2337,19 @@ const Week = {
         pre.push(part);
       } catch (e) { console.error(e); toast('Could not get the ' + (p.title || 'warm-up') + '.', 3000); }
     }
+    const after = [];
+    for (const p of (it.after || [])) {
+      if (!p.id || p.id === 'text') { after.push(p); continue; }
+      try { after.push({ title: p.title || 'Activity', name: p.name, ph: p.ph, blob: await this.get(p) }); }
+      catch (e) { console.error(e); toast('Could not get ' + (p.name || 'a file') + '.', 3000); }
+    }
     const mate = only ? null : this.partner(it);
     if (mate) { try { notes = await this.get(mate); } catch (e) { console.error(e); toast('Opened without teacher notes: could not get them.', 3500); } }
     busy(null);
     const post = it.hw ? { title: 'Homework', sub: [it.day, it.group].filter(Boolean).join(' · '), text: it.hw } : null;
     if (only && !pre.length && !post) { busy(null); toast('Could not get the warm-up. Check the Wi-Fi and try again.', 4000); return; }
     const open = it.open && it.open.date ? Object.assign({}, it.open, { group: it.group || '', fun: await funLine(it.open.date) }) : null;
-    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post, open, it.after || []);
+    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post, open, after);
   },
 };
 $('#wkClose').onclick = () => Week.close();
