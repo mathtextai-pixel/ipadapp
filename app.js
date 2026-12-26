@@ -2185,11 +2185,12 @@ $('#menuTimer').addEventListener('click', e => {
   closeMenus();
   if (k === 'stop') Timer.set(0);
   else if (k === 'add') Timer.add(1);
-  else if (k === 'other') {
-    const v = parseFloat(prompt('How many minutes?', '3'));
-    if (v > 0 && v <= 180) Timer.set(v);
+  else if (k === 'other') {   // typed in the menu: a pop-up question does not work in the native app
+    const v = parseFloat($('#tmMin').value);
+    if (v > 0 && v <= 180) Timer.set(v); else toast('Type the minutes first, then Start.');
   } else Timer.set(+k);
 });
+$('#tmMin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.target.blur(); $('[data-timer="other"]').click(); } });
 $('#teachImg').addEventListener('click', () => $('#teach').classList.toggle('wide'));   // tap the notes to read them bigger
 $('#tcBack').onclick = () => go(-1);
 $('#tcNext').onclick = () => go(1);
@@ -2261,7 +2262,7 @@ const Week = {
   async refresh() {
     try {
       const j = await this.getJson({});
-      const list = { title: j.title || 'This week', items: j.items || [], at: Date.now() };
+      const list = { title: j.title || 'This week', items: j.items || [], warn: j.warn || '', at: Date.now() };
       localStorage.setItem(this.LIST, JSON.stringify(list));
       if (!$('#weekSheet').hidden && $('#wkLinkBox').hidden) this.show(list, '');
     } catch (e) {
@@ -2281,7 +2282,8 @@ const Week = {
     $('#wkList').hidden = false;
     const box = document.createDocumentFragment();
     const items = ((list && list.items) || []).filter(it => !this.isTeacher(it));
-    $('#wkMsg').textContent = msg || (list && !items.length ? 'The folder has no PDFs in it yet.' : '');
+    // the courier's own warning (a file it cannot open, slides it could not find) is shown with the list
+    $('#wkMsg').textContent = msg || (list && list.warn) || (list && !items.length ? 'Nothing is planned for this week yet.' : '');
     const cache = await this.cache();
     const online = reachable && navigator.onLine !== false;
     let group = null;
@@ -2290,7 +2292,10 @@ const Week = {
         group = it.group || '';
         if (group) { const h = document.createElement('h4'); h.textContent = group; box.append(h); }
       }
-      const have = cache ? !!(await cache.match(this.cacheKey(it.id === 'none' && it.pre && it.pre[0] ? it.pre[0] : it))) : false;
+      // a day with no lesson needs only its files; one that is all text slides needs no download at all
+      const need = it.id === 'none' ? (it.pre || []).filter(p => p.id && p.id !== 'text') : [it];
+      let have = !!cache || !need.length;
+      for (const p of need) have = have && !!(await cache.match(this.cacheKey(p)));
       const extra = (it.pre || []).map(p => p.title).filter(Boolean).concat((it.after || []).some(p => p.id && p.id !== 'text') ? ['Activity'] : [], it.hw ? ['Homework'] : []);
       const b = document.createElement('button');
       b.className = 'btn';
@@ -2354,8 +2359,9 @@ const Week = {
     if (mate) { try { notes = await this.get(mate); } catch (e) { console.error(e); toast('Opened without teacher notes: could not get them.', 3500); } }
     busy(null);
     const post = it.hw ? { title: 'Homework', sub: [it.day, it.group].filter(Boolean).join(' · '), text: it.hw } : null;
-    if (only && !pre.length && !post) { busy(null); toast('Could not get the warm-up. Check the Wi-Fi and try again.', 4000); return; }
     const open = it.open && it.open.date ? Object.assign({}, it.open, { group: it.group || '', fun: await funLine(it.open.date) }) : null;
+    // an activity day with nothing attached still opens, with its Today slide
+    if (only && !pre.length && !post && !open) { toast('Could not get the warm-up. Check the Wi-Fi and try again.', 4000); return; }
     await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post, open, after);
   },
 };
@@ -2469,6 +2475,7 @@ $('#saveShare').addEventListener('click', () => Save.share());
 $('#saveCancel').addEventListener('click', () => Save.close());
 
 document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' && e.target.closest && e.target.closest('input')) return;   // typing in a box, not turning pages
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
   if (e.key === 'Escape') {
     if (!$('#saveSheet').hidden) Save.close();

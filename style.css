@@ -279,6 +279,9 @@ body.ui-hidden #teach, body.board #teach { display: none !important; }
 #menuTimer { min-width: 230px; }
 #menuTimer .tmgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px 6px 6px; }
 #menuTimer .tmgrid button { justify-content: center; background: #333; border-radius: 9px; font-size: 19px; font-weight: 800; padding: 12px 0; }
+#menuTimer .tmother { display: flex; gap: 6px; padding: 0 6px 6px; }
+#menuTimer .tmother input { flex: 1; min-width: 0; width: 90px; font: inherit; font-size: 17px; color: #fff; background: #1b1b1b; border: 1px solid #4a4a4a; border-radius: 9px; padding: 9px 10px; user-select: text; -webkit-user-select: text; }
+#menuTimer .tmother button { width: auto; justify-content: center; background: #333; border-radius: 9px; font-weight: 700; }
 #menuTimer .tmgrid button::after { content: " min"; font-size: 11px; font-weight: 600; opacity: .7; margin-left: 3px; }
 #timer.held { background: rgba(75, 85, 99, .92); }
 #timer.held::after { content: " paused"; font-size: .3em; font-weight: 700; vertical-align: middle; }

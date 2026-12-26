@@ -18,7 +18,8 @@ install, not to get new features.
 ## Install
 
 1. Download this repository: on GitHub choose **Code → Download ZIP**, then unzip it.
-2. Open `native/BoardCam.xcodeproj` in Xcode.
+2. In Xcode choose **File → Open…** and pick `BoardCam.xcodeproj` inside the `native` folder. Opening the whole downloaded
+   folder instead shows only plain files, with no ▶ button.
 3. In the left sidebar click the blue **BoardCam** project icon, pick the **BoardCam**
    target, and open the **Signing & Capabilities** tab.
 4. Under **Team**, choose your Apple ID (use **Add an Account…** if it is not listed).
@@ -45,6 +46,12 @@ Leave BoardCam and the board goes back to ordinary mirroring.
 Apps installed with a free Apple ID stop opening after 7 days. To renew, plug in the
 iPad, open the project in Xcode, and press **Run**. Your slides, photos and ink stay on
 the iPad as long as you do not delete the app.
+
+If the project is no longer on the Mac, download it again (Install, steps 1 to 4), and before pressing **Run** make sure the
+**Bundle Identifier** is the one already on the iPad. The same identifier renews the app you have and keeps its pages; a
+different one installs a second, empty BoardCam. To see the identifier on the iPad: plug it in, then in Xcode choose
+**Window → Devices and Simulators**, click the iPad, and find BoardCam under **Installed Apps**. This project's own is
+`io.github.mathtextai-pixel.boardcam`.
 
 ## Good to know
 

@@ -43,6 +43,7 @@ sends the current page (with your markings) to Photos or Files.
 | Page strip | Hides itself after a few seconds or when you touch the page. Tap the **5 / 32** tab in the bottom-left corner to bring it back. **More → Page strip** keeps it always shown |
 | **Hide bars** | Show only the student work; the small button in the corner brings bars back |
 | **Save** | Save to Photos or Files (in side-by-side, save one side or both together) |
+| **Timer** | Countdown on the iPad and the board. Tap a number, or type the minutes and tap **Start**. The Teacher column has its own row: ½, 1, 2, 8, −1, +1, Stop |
 | **More → New class** | Keep the slides and clear photos and ink (next period, same deck), or clear everything |
 
 ## Filling the whole board
