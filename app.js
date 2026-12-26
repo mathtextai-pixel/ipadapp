@@ -309,7 +309,7 @@ async function addPage(src, sw, sh, o = {}) {
   freeCanvas(c);
   const cap = makeCap({
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-    num: S.nextNum++, kind: o.kind || 'photo', page: o.page || null, blob, w, h, thumb,
+    num: S.nextNum++, kind: o.kind || 'photo', page: o.page || null, blob, w, h, thumb, meta: o.meta || null,
   });
   insertCap(cap, o.after === undefined ? activePane().cap : o.after);
   DB.putCap(cap).then(pagesChanged);
@@ -698,6 +698,7 @@ async function openPdf(file, teacherFile, pre, post, open, after) {
   }
   renderTray();
   updateButtons();
+  return first;
 }
 
 function capsShownIn(cap) { return panes.filter(p => p.cap === cap); }
@@ -1583,9 +1584,9 @@ function renderTray() {
   if (curEl) curEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-function deleteCapture(cap) {
+function deleteCapture(cap, quiet) {   // quiet: a page Mission Control made, taken down again
   const what = cap.kind === 'slide' ? 'slide' : cap.kind === 'blank' ? 'page' : 'photo';
-  if ((cap.strokes.length || cap.kind === 'slide') && !confirm('Remove this ' + what + (cap.strokes.length ? ' and its markings?' : '?'))) return;
+  if (!quiet && (cap.strokes.length || cap.kind === 'slide') && !confirm('Remove this ' + what + (cap.strokes.length ? ' and its markings?' : '?'))) return;
   const idx = S.captures.indexOf(cap);
   if (idx < 0) return;
   S.captures.splice(idx, 1);
@@ -1762,7 +1763,7 @@ async function newClass() {
   opts.push({ label: 'Clear everything', value: 'all', danger: true });
   const pick = await choose('New class',
     'What you clear is erased from this iPad. Anything you have not saved to Photos or Files will be gone.', opts);
-  if (pick === 'all') clearAll();
+  if (pick === 'all') { clearAll(); window.dispatchEvent(new Event('boardcam:newclass')); }
   else if (pick === 'keep') keepSlidesOnly();
 }
 
@@ -2215,6 +2216,7 @@ const Week = {
   isTeacher(it) { return /_Teacher\.pdf$/i.test(it.name); },
   // the teacher-notes file that goes with a deck: same folder, same name plus _Teacher
   partner(it) {
+    if (it.mate) return it.mate;   // Mission Control names it for a week the courier is not listing
     const want = it.name.replace(/\.pdf$/i, '_Teacher.pdf').toLowerCase();
     const all = (this.saved() || {}).items || [];
     return all.find(x => (x.group || '') === (it.group || '') && x.name.toLowerCase() === want) || null;
@@ -2362,7 +2364,7 @@ const Week = {
     const open = it.open && it.open.date ? Object.assign({}, it.open, { group: it.group || '', fun: await funLine(it.open.date) }) : null;
     // an activity day with nothing attached still opens, with its Today slide
     if (only && !pre.length && !post && !open) { toast('Could not get the warm-up. Check the Wi-Fi and try again.', 4000); return; }
-    await openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post, open, after);
+    return openPdf(blob ? new File([blob], it.name, { type: 'application/pdf' }) : null, notes ? new File([notes], mate.name, { type: 'application/pdf' }) : null, pre, post, open, after);
   },
 };
 $('#wkClose').onclick = () => Week.close();
@@ -2546,6 +2548,9 @@ if (IS_BOARD) {
   updateToolUi();
   updateButtons();
   renderTray();
-  restore();
+  const ready = restore();
+  // what Mission Control (mission.js) uses; it stays off until it is switched on under More
+  window.BoardCam = { S, Week, Teach, Timer, toast, openMenu, closeMenus, doAct, addPage, deleteCapture, showInActive, drawTextSlide,
+    ready, isNative: !!NATIVE, SLIDE_EDGE, current: () => activePane().cap || null };
 }
 })();

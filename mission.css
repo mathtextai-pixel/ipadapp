@@ -1,0 +1,93 @@
+/* Mission Control: the day at a glance, on the iPad only. See mission.js. */
+#mission { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--bg); font-size: 15px; line-height: 1.35; }
+body.board #mission, body.board #mcLayer { display: none !important; }
+body.mc-on [data-act="thisWeek"] { display: none; }
+#mission .mbar { flex: none; display: flex; align-items: center; gap: 3px; background: var(--bar); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none;
+  padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); }
+#mission .mbar::-webkit-scrollbar { display: none; }
+.mhead { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px max(16px, env(safe-area-inset-right)) 4px max(16px, env(safe-area-inset-left)); }
+.mhead h1 { margin: 0; flex: 1 1 auto; font-size: 25px; line-height: 1.1; font-weight: 700; }
+.mseg { display: flex; gap: 3px; padding: 3px; border-radius: 12px; background: var(--bar); border: 1px solid var(--line); }
+.mseg button { border: 0; background: none; border-radius: 9px; min-height: 38px; min-width: 44px; padding: 0 10px; font-size: 14px; font-weight: 600; color: #c9c9c9; white-space: nowrap; }
+.mseg button.on { background: #2d3b55; color: #fff; }
+.mseg button.now:not(.on) { color: #8ab4ff; }
+.mnote { flex: none; margin: 6px 16px 0; padding: 9px 14px; border-radius: 11px; background: #2a2a2a; color: #dcdcdc; font-size: 14px; display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+.mnote span { flex: 1 1 240px; }
+.mnote.samp { background: #3a3114; color: #ffe08a; }
+.mnote button { border: 0; border-radius: 9px; min-height: 40px; padding: 0 14px; background: rgba(255,255,255,.14); font-weight: 600; }
+#mcCols { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-content: start;
+  padding: 10px max(16px, env(safe-area-inset-right)) 14px max(16px, env(safe-area-inset-left)); }
+#mcCols.one { grid-template-columns: minmax(0, 1040px); justify-content: center; }
+.mcls { min-width: 0; background: #202020; border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.mcls h2 { margin: 0; font-size: 19px; }
+.mles { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); gap: 14px; align-items: center; }
+#mcCols.one .mles { grid-template-columns: minmax(0, 36%) minmax(0, 1fr); }
+.mpic { display: block; position: relative; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: #000; container-type: inline-size; }
+.mpic:active { filter: brightness(.85); }
+.mpic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.mcov { position: absolute; inset: 0; background: #fffaf0; color: #16181d; text-align: left; display: flex; flex-direction: column; justify-content: center; padding: 8cqw 5cqw 3cqw; line-height: 1.12; }
+.mcov::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 7.8cqw; background: #1f2937; }
+.mcov b { font-size: 12cqw; font-weight: 800; }
+.mcov i { font-style: normal; font-size: 6cqw; color: #4b5563; }
+.mcov span { font-size: 5.6cqw; font-weight: 600; margin-top: 2.4cqw; padding-right: 16cqw; }
+.mcov .piy { position: absolute; right: 3cqw; bottom: 2cqw; width: 15cqw; }
+.mles h3 { margin: 0 0 2px; font-size: 19px; line-height: 1.2; overflow-wrap: anywhere; }
+.mles p { margin: 0 0 10px; font-size: 14px; color: #a8a8a8; }
+.mtwo { display: flex; gap: 8px; flex-wrap: wrap; }
+.mtwo .btn { flex: 1 1 125px; min-height: 44px; padding: 9px 12px; white-space: nowrap; }
+#mission .btn.primary, #mcLayer .btn.primary { background: #2f6fe0; }
+#mission .btn:disabled { opacity: .45; }
+.mjump { display: flex; gap: 6px; flex-wrap: wrap; }
+.mjump button { flex: 1 1 auto; border: 0; border-radius: 9px; min-height: 40px; padding: 0 8px; font-size: 14px; font-weight: 700; color: #fff; }
+.mcls h4 { margin: 2px 0 -4px; font-size: 14px; font-weight: 600; color: #a8a8a8; }
+.mlk { display: flex; flex-direction: column; gap: 1px; border-radius: 12px; overflow: hidden; background: #383838; }
+.mlk > div { display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 3px 5px 3px 12px; background: #2a2a2a; }
+.mlk .n { flex: 1; min-width: 0; line-height: 1.2; overflow-wrap: anywhere; }
+.mlk small, .mhelp small, #mcOn small { display: block; font-size: 13px; color: #a8a8a8; }
+.mlk button { flex: none; border: 0; border-radius: 9px; min-height: 44px; padding: 0 12px; background: #3d3d3d; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.mlk button.plain { background: none; color: #9cc0ff; padding: 0 8px; }
+.mlk button.on { background: #0f7b6c; }
+.mhelp { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; padding: 8px 12px; border: 0; border-radius: 12px; background: #1b2130; text-align: left; }
+.mhelp svg { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mhelp span { flex: 1; min-width: 0; }
+.mhelp em { font-style: normal; font-size: 14px; font-weight: 600; color: #9cc0ff; white-space: nowrap; }
+.mhelp:active { filter: brightness(.85); }
+#mcOn { flex: none; display: flex; align-items: center; gap: 14px; background: var(--bar); border-top: 1px solid var(--line);
+  padding: 8px max(16px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+#mcOn .mpic { flex: none; width: 112px; border: 2px solid #555; }
+#mcOn .n { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#mcOn .btn { min-height: 44px; padding: 9px 15px; }
+#mcClock { flex: none; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+/* its own sheets */
+.msheet { position: fixed; inset: 0; z-index: 12; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; padding: 14px; }
+.mcard { width: min(740px, 100%); max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #232323; border-radius: 18px; padding: 20px 22px; font-size: 15px; line-height: 1.4; }
+.mcard h3 { margin: 0 0 4px; font-size: 19px; }
+.mcard > p { margin: 4px 0 0; color: #c8c8c8; }
+.mcard .samp { color: #ffd866; }
+.mcard .mseg { flex-wrap: wrap; margin-top: 12px; }
+.mgrp { display: grid; gap: 8px; margin-top: 10px; padding: 12px 14px; border-radius: 13px; background: #2c2c2c; }
+.mgrp h4 { margin: 0; font-size: 16px; display: flex; justify-content: space-between; gap: 10px; }
+.mgrp h4 span { color: #a8a8a8; font-weight: 500; font-size: 14px; }
+.mgrp p { margin: 0; color: #c8c8c8; }
+.mgrp .btn { justify-self: start; min-height: 44px; padding: 8px 14px; font-size: 15px; }
+.mgrp .btn.on { background: #0f7b6c; }
+.mids { display: flex; flex-wrap: wrap; gap: 6px; }
+.mids b { min-width: 38px; text-align: center; background: #1b2130; border-radius: 8px; padding: 4px 10px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.mcard .mtwo { margin-top: 14px; }
+.mcard input, .mcard select, .mcard textarea { width: 100%; margin-top: 10px; padding: 12px; border-radius: 10px; border: 1px solid #555; background: #151515; color: #fff; font: inherit; font-size: 16px; -webkit-user-select: text; user-select: text; }
+/* a student page, opened inside BoardCam */
+#mcWeb { position: fixed; inset: 0; z-index: 12; display: flex; flex-direction: column; background: #fff; }
+#mcWeb header { flex: none; display: flex; align-items: center; gap: 10px; background: var(--bar); font-size: 16px; font-weight: 600;
+  padding: max(7px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 7px max(12px, env(safe-area-inset-left)); }
+#mcWeb header span { flex: 1; min-width: 0; }
+#mcWeb a { color: #9cc0ff; text-decoration: none; padding: 12px 8px; font-size: 14px; }
+#mcWeb iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+@media (max-width: 900px) {
+  #mcCols:not(.one) .mles { grid-template-columns: minmax(0, 1fr); }
+  #mcCols:not(.one) .mlk > div { flex-wrap: wrap; gap: 2px 6px; padding: 8px 8px 6px 12px; }
+  #mcCols:not(.one) .mlk .n { flex: 1 0 100%; }
+  #mcCols:not(.one) .mlk button { flex: 1; }
+  #mcCols:not(.one) .mjump button { font-size: 13px; }
+}
+@media (max-width: 640px) { #mcCols, #mcCols.one { grid-template-columns: minmax(0, 1fr); } #mcCols .mles { grid-template-columns: minmax(0, 1fr) !important; } }
+#mcPaste { -webkit-text-security: disc; }   /* anything typed here stays unreadable */
