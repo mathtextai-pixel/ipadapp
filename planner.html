@@ -39,10 +39,12 @@
   .info .t { font-weight: 700; font-size: 14px; color: var(--ink); }
   .info ol { margin: 4px 0 0; padding-left: 18px; }
   .info .old { color: var(--muted); font-style: italic; margin-top: 3px; }
+  .info .im { margin-top: 6px; font-size: 12px; }
+  .info .im a { color: var(--accent); }
   footer { padding: 0 18px 30px; color: var(--muted); font-size: 13.5px; }
   footer a { color: var(--accent); }
   @media print {
-    header button, #status, footer, td.course button { display: none !important; }
+    header button, #status, footer, td.course button, .info .im { display: none !important; }
     header { position: static; border: 0; padding: 0 0 8px; }
     body { background: #fff; font-size: 11px; }
     main { padding: 0; overflow: visible; }
@@ -156,7 +158,14 @@ function info(id) {
   if (!l) return '';
   return '<div class="t">' + esc(plain(l.title)) + '</div>' +
     (l.tools.length ? '<ol>' + l.tools.map(t => '<li>' + esc(plain(t)) + '</li>').join('') + '</ol>' : '') +
-    (l.format < 2 ? '<div class="old">Earlier-format lesson</div>' : '');
+    imRow(l) + (l.format < 2 ? '<div class="old">Earlier-format lesson</div>' : '');
+}
+// the Illustrative Mathematics lessons on the same skill, as links to their pages
+function imRow(l) {
+  const list = (l.im || []).filter(x => /^https:\/\/im\.kendallhunt\.com\//.test(x.url));
+  if (!list.length) return '';
+  return '<div class="im" title="' + esc(l.im_note || 'Illustrative Mathematics lessons on the same skill') + '"><b>Illustrative</b> ' +
+    list.map(x => '<a href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.n + ' ' + plain(x.title)) + '</a>').join(' · ') + '</div>';
 }
 
 // the day's visual puzzle and POD: a tick puts it in front of the lesson in BoardCam
