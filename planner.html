@@ -41,6 +41,7 @@
   .info .old { color: var(--muted); font-style: italic; margin-top: 3px; }
   .info .im { margin-top: 6px; font-size: 12px; }
   .info .im a { color: var(--accent); }
+  .info .im button { font-size: 11px; padding: 1px 7px; margin-left: 4px; border-radius: 6px; }
   footer { padding: 0 18px 30px; color: var(--muted); font-size: 13.5px; }
   footer a { color: var(--accent); }
   @media print {
@@ -158,7 +159,7 @@ function info(id) {
   if (!l) return '';
   return '<div class="t">' + esc(plain(l.title)) + '</div>' +
     (l.tools.length ? '<ol>' + l.tools.map(t => '<li>' + esc(plain(t)) + '</li>').join('') + '</ol>' : '') +
-    imRow(l) + (l.format < 2 ? '<div class="old">Earlier-format lesson</div>' : '');
+    imRow(l) + linkRow(l) + (l.format < 2 ? '<div class="old">Earlier-format lesson</div>' : '');
 }
 // the Illustrative Mathematics lessons on the same skill, as links to their pages
 function imRow(l) {
@@ -166,6 +167,19 @@ function imRow(l) {
   if (!list.length) return '';
   return '<div class="im" title="' + esc(l.im_note || 'Illustrative Mathematics lessons on the same skill') + '"><b>Illustrative</b> ' +
     list.map(x => '<a href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.n + ' ' + plain(x.title)) + '</a>').join(' · ') + '</div>';
+}
+
+// the review page and games for the lesson (app/data/student_links.json); a lesson with none shows nothing
+const okSite = u => /^https:\/\/(mathtextai-pixel\.github\.io|game-world-yq0r\.onrender\.com)\//.test(u);
+function linkRow(l) {
+  const list = (l.links || []).filter(x => okSite(x.url));
+  if (!list.length) return '';
+  return '<div class="im"><b>Students</b> ' + list.map(x => '<a href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.name) + '</a>').join(' · ') +
+    ' <button data-links="' + esc(l.id) + '" title="Copy the student links for this lesson, ready to paste in Google Classroom">Copy</button></div>';
+}
+function linksText(l) {   // the class games (Jeopardy, relay race) are run by the teacher, so they are not copied
+  return ['Lesson ' + l.lesson + ': ' + plain(l.title)].concat((l.links || []).filter(x => x.kind !== 'class' && okSite(x.url))
+    .map(x => x.name + (x.site ? ' (' + x.site + ')' : '') + ': ' + x.url)).join('\n');
 }
 
 // the day's visual puzzle and POD: a tick puts it in front of the lesson in BoardCam
@@ -288,6 +302,10 @@ $('#grid').addEventListener('click', async e => {
   const c = BOOT.courses[+b.dataset.hw], text = homeworkText(c);
   if (!text) { status('No homework typed for ' + c.name + ' this week.'); return; }
   status(await copyText(text) ? c.name + ' homework copied.' : 'Could not copy. Select the homework and copy it by hand.', false);
+});
+$('#grid').addEventListener('click', async e => {
+  const b = e.target.closest('[data-links]'), l = b && byId(b.dataset.links);
+  if (l) status(await copyText(linksText(l)) ? 'Student links copied.' : 'Could not copy. Open each link and copy its address.', false);
 });
 // "Make PODs": the planner hands this class's plan to the POD maker (the old Master Planner
 // script, next to the autograder), shows which days it will write for, then asks it to go.
