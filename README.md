@@ -15,8 +15,10 @@ sends the current page (with your markings) to Photos or Files.
 
 **Mission Control** (off until you turn it on) reads the plan and lesson links from that same
 courier link and keeps the last copy on the iPad. Its **Who needs help** list shows a made-up
-class for now. Names pasted in from a teacher's own sheet are held in memory only: never saved,
-sent, logged or drawn on the board, hidden until a tap, and gone when BoardCam closes. No student
+class for now. Names pasted in from a teacher's own sheet are saved on that iPad only, in
+BoardCam's own storage (in a browser tab, in memory only), until **Erase names** or a new list. They are
+never sent, logged or drawn on the board, and stay hidden until a tap. **New class** does not erase
+them. Review and Jeopardy pages opened inside BoardCam run in a sandbox, so they can't read its storage. No student
 name or code belongs in this repository.
 
 ## Install on the iPad

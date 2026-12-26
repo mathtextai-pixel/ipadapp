@@ -1,6 +1,6 @@
 /* Mission Control: the day at a glance, on the iPad only. See mission.js. */
 #mission { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--bg); font-size: 15px; line-height: 1.35; }
-body.board #mission, body.board #mcLayer { display: none !important; }
+body.board #mission, body.board #mcLayer, body.board #mcPage { display: none !important; }
 body.mc-on [data-act="thisWeek"] { display: none; }
 #mission .mbar { flex: none; display: flex; align-items: center; gap: 3px; background: var(--bar); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none;
   padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); }

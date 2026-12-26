@@ -1,0 +1,6 @@
+# This repository is public: no class lists or student data, ever
+*.csv
+*.tsv
+*.xls
+*.xlsx
+*.numbers

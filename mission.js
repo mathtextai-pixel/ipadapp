@@ -196,14 +196,22 @@ async function helpSheet(cls, lesson, form) {
 }
 /* ------------------------------------------------------------------- names
  * A teacher's own list of which code is which student, copied from their school Google Sheet and
- * pasted here. It lives in this one variable and nowhere else: it is never saved, sent, logged or
- * drawn on a board page, and it is gone when BoardCam closes or reloads. Names show only after a
- * tap, and hide again by themselves. */
+ * pasted here once. It is kept in BoardCam's own storage on this iPad until it is erased or
+ * replaced, and it is never sent, logged or drawn on a board page. Names show only after a tap,
+ * and hide again by themselves.
+ *
+ * Every page on github.io under the same account shares one storage in a browser tab, so the list
+ * is saved only where BoardCam has a storage of its own: the iPad app, or the Home Screen icon.
+ * In a tab it is held in memory. Pages opened inside BoardCam are kept out by web(), below.
+ * localStorage, not IndexedDB: it is the one WebKit leaves out of iPad backups. */
 const Names = (() => {
-  let map = null, on = false, timer = 0;
+  let map = null, on = false, timer = 0, at = 0;
+  const keeps = B.isNative || navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  let saved = false;
+  if (keeps) { const k = store.get('names', null); if (k && Array.isArray(k.list) && k.list.length) { map = new Map(k.list); at = k.at; saved = true; } }
   const key = c => String(c).trim().toUpperCase().replace(/^0+(?=.)/, '');   // Sheets can drop the zero from 04
   return {
-    get have() { return map ? map.size : 0; }, get on() { return on; },
+    get have() { return map ? map.size : 0; }, get on() { return on; }, get saved() { return saved; }, get at() { return at; }, keeps,
     // two columns, code then name, as Google Sheets copies them. Answers what is wrong, or ''.
     read(text) {
       const m = new Map();
@@ -216,21 +224,30 @@ const Names = (() => {
       }
       if (!m.size) return 'No codes and names found. Copy the Code and Name columns together, then paste.';
       if (twice) return 'The same code is on two different names. Fix that in your sheet, then copy it again.';
-      map = m; return '';
+      map = m; at = Date.now(); saved = false;
+      if (keeps) {
+        store.set('names', { at, list: [...m] });
+        saved = (store.get('names', null) || {}).at === at;   // storage can be full or refused
+        if (!saved) localStorage.removeItem('bc.mc.names');   // never leave an older list behind
+        else try { navigator.storage.persist().catch(() => {}); } catch (_) {}
+      }
+      return '';
     },
     of(c) { return on && map ? map.get(key(c)) || '' : ''; },
     show() { on = true; clearTimeout(timer); timer = setTimeout(() => { Names.hide(); if (shown) drawHelp(shown, !Help.LIVE); }, 60000); },
     hide() { on = false; clearTimeout(timer); },
-    erase() { map = null; Names.hide(); },
+    erase() { map = null; at = 0; saved = false; Names.hide(); localStorage.removeItem('bc.mc.names'); return localStorage.getItem('bc.mc.names') === null; },
   };
 })();
 function namesSheet(msg) {
   Names.hide(); shown = null;
-  layer(`<h3>Names from your sheet</h3><p>In your school Google Sheet, select the Code and Name columns and copy them. Then paste them here.</p>
-    <p>The names stay in BoardCam's memory only. They are not saved or sent anywhere, and they are gone when BoardCam closes.</p>
-    ${Help.LIVE ? '' : '<p class="samp">Try it with made-up names for now.</p>'}${msg ? `<p class="samp" role="alert">${esc(msg)}</p>` : ''}
-    <textarea id="mcPaste" rows="6" placeholder="Paste here" aria-label="Codes and names" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
-    <div class="mtwo"><button class="btn primary" data-m="useNames">Use these names</button><button class="btn" data-m="help">Back</button></div>`);
+  const n = Names.have, count = n + (n === 1 ? ' name' : ' names');
+  layer(`<h3>${n ? 'Names on this iPad' : 'Names from your sheet'}</h3>
+    ${n ? `<p><strong>${count} ${Names.saved ? 'saved on this iPad' : 'in memory'}</strong>, pasted ${new Date(Names.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}. When your sheet changes, copy the Code and Name columns again and paste them here. The new list replaces this one.</p>` : '<p>In your school Google Sheet, select the Code and Name columns and copy them. Then paste them here.</p>'}
+    <p>${Names.keeps ? 'You paste once. The names are saved on this iPad, in BoardCam only, until you erase them. They are never sent anywhere. New class does not erase them. Keep a passcode on this iPad.' : 'In a browser tab the names are not saved, so they are gone when you close it. In the BoardCam app you paste them once.'}</p>
+    ${Help.LIVE ? '' : '<p class="samp">The class on this screen is made up, so try it with the made-up sheet first.</p>'}${msg ? `<p class="samp" role="alert">${esc(msg)}</p>` : ''}
+    <textarea id="mcPaste" rows="${n ? 3 : 6}" placeholder="Paste here" aria-label="Codes and names" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+    <div class="mtwo"><button class="btn primary" data-m="useNames">Use these names</button>${n ? '<button class="btn" data-m="erase">Erase names</button>' : ''}<button class="btn" data-m="help">Back</button></div>`);
 }
 const CLOSE = '<div class="mtwo"><button class="btn" data-m="shut">Close</button></div>';
 const mirror = () => (Names.on ? '<strong>Names are showing.</strong> ' : '') + (B.isNative ? 'The board never gets this list. If you turn on plain screen mirroring, the class would see it.' : 'If you are mirroring your iPad screen, the class can see this list.');
@@ -239,7 +256,7 @@ function drawHelp(r, made) {
   const ids = a => `<div class="mids">${a.map(i => `<b>${esc(Names.of(i) || i)}</b>`).join('')}</div>`, o = own();
   const many = !made && Help.list && Help.list.length > 1, had = !made && r.had && r.had.length > 1;
   layer(`<h3>Who needs help</h3><p>From the ${esc(r.lesson)} ${esc(r.title)} check. ${r.finished} of ${r.students.length} finished.${made ? ' <span class="samp">Made-up class, to show how it works.</span>' : ''}</p><p>${mirror()}</p>
-    <div class="mtwo">${Names.have ? `<button class="btn" data-m="names">${Names.on ? 'Hide names' : 'Show names for a minute'}</button><button class="btn" data-m="erase">Erase names</button>` : '<button class="btn" data-m="addNames">Add names from your sheet</button>'}</div>
+    <div class="mtwo">${Names.have ? `<button class="btn" data-m="names">${Names.on ? 'Hide names' : 'Show names for a minute'}</button><button class="btn" data-m="addNames">${Names.saved ? 'Names on this iPad' : 'Change names'}</button>` : '<button class="btn" data-m="addNames">Add names from your sheet</button>'}</div>
     ${many ? `<select id="mcPick" aria-label="Class">${Help.list.map(c => `<option value="${esc(c.id)}"${c.id === r.cls ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>` : ''}
     ${had ? `<div class="mseg">${r.had.map(l => `<button data-m="hl:${esc(l)}" class="${l === r.lesson ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>` : ''}
     ${r.groups.filter(g => g.ids.length).map(g => `<div class="mgrp"><h4>${esc(g.what)}<span>${esc(g.book)} book row</span></h4>${ids(g.ids)}${g.key === 'with_you' && r.focus ? `<p>Most missed: problem ${r.focus.item}, ${esc(r.focus.name)}</p>` : ''}</div>`).join('')}
@@ -317,11 +334,25 @@ function setOn(on) {
   $('#mcLabel').textContent = 'Mission Control: ' + (on ? 'on' : 'off');
   $('#mcSwitch').classList.toggle('on', on);
 }
+/* A student page, inside BoardCam. The review and Jeopardy pages share BoardCam's web address, so
+ * they open in a sandbox with an address of its own: no page opened here can read BoardCam's
+ * storage or screen. A sandboxed page cannot save its place, so Done only puts it away, and
+ * opening the same one again brings it back as it was. */
 function web(l) {
-  $('#mcLayer').innerHTML = `<div id="mcWeb"><header><span>${esc(l.name)}</span>${B.isNative ? '' : `<a href="${esc(l.url)}" target="_blank" rel="noopener">Open in Safari</a>`}<button class="btn" data-m="shut">Done</button></header><iframe src="${esc(l.url)}" title="${esc(l.name)}" allow="fullscreen; autoplay"></iframe></div>`;
+  const box = $('#mcPage'), mine = new URL(l.url).origin === location.origin || /\.github\.io$/.test(new URL(l.url).hostname);
+  if (box.dataset.url !== l.url) {
+    box.innerHTML = `<div id="mcWeb"><header><span>${esc(l.name)}</span>${B.isNative ? '' : `<a href="${esc(l.url)}" target="_blank" rel="noopener">Open in Safari</a>`}<button class="btn" data-m="webDone">Done</button></header><iframe src="${esc(l.url)}" title="${esc(l.name)}" ${mine ? 'sandbox="allow-scripts allow-forms allow-modals allow-popups"' : ''} allow="fullscreen; autoplay"></iframe></div>`;
+    box.dataset.url = l.url;
+  }
+  box.hidden = false;
+}
+function webDone() {
+  const box = $('#mcPage');
+  box.hidden = true;
+  if (!box.querySelector('iframe[sandbox]')) { box.textContent = ''; box.dataset.url = ''; }   // a game's sound must not play on
 }
 const DO = {
-  hide, shut,
+  hide, shut, webDone,
   act(a) { if (a === 'openPdf') hide(); if (a === 'camera') hide(); B.doAct(a); },
   menu(id, _, b) { B.openMenu(id, b); },
   day(d) { st.day = +d; draw(); },
@@ -335,16 +366,16 @@ const DO = {
   async link(i, k) { const x = cards[i], l = x.links[k]; await putUp('link:' + x.date + ':' + x.cls + ':' + k, l.name + ' link', KIND[l.kind], x.cls, l.name + '\n1.  Open your Today bookmark.\n2.  Tap ' + KIND[l.kind] + '.', '#0f7b6c'); draw(); },
   down() { takeDown(); draw(); },
   help() { helpSheet(); }, hl(l) { helpSheet(null, l); }, hb: helpBoard,
-  addNames() { namesSheet(); }, erase() { Names.erase(); drawHelp(shown, !Help.LIVE); toast('Names erased.'); },
+  addNames() { namesSheet(); }, erase() { toast(Names.erase() ? 'Names erased from this iPad.' : 'Could not erase the names. Try again.', 2600); namesSheet(); },
   names() { Names.on ? Names.hide() : Names.show(); drawHelp(shown, !Help.LIVE); },
   useNames() { const box = $('#mcPaste'), text = box.value; box.value = ''; takeNames(text); },
-  out() { Help.out(); Names.erase(); shut(); },
+  out() { Help.out(); shut(); },
 };
 function takeNames(text) {
   const bad = Names.read(text);
   if (bad) { namesSheet(bad); return; }
   try { navigator.clipboard.writeText('').catch(() => {}); } catch (_) {}   // do not leave the list on the clipboard
-  toast(Names.have + (Names.have === 1 ? ' name' : ' names') + ' ready. They stay hidden until you tap.', 3000);
+  toast(Names.have + (Names.have === 1 ? ' name' : ' names') + (Names.saved ? ' saved on this iPad.' : Names.keeps ? ' ready, but this iPad could not save them.' : ' ready.') + ' They stay hidden until you tap.', 3500);
   helpSheet();
 }
 // a paste is read straight from the clipboard, so the names never show in the box
@@ -353,7 +384,6 @@ $('#mcLayer').addEventListener('paste', e => {
   e.preventDefault();
   takeNames(e.clipboardData ? e.clipboardData.getData('text/plain') : '');
 });
-window.addEventListener('boardcam:newclass', () => Names.erase());
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-m]');
   if (!b || b.disabled || (b.classList.contains('msheet') && e.target !== b)) return;

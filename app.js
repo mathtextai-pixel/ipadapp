@@ -1763,7 +1763,7 @@ async function newClass() {
   opts.push({ label: 'Clear everything', value: 'all', danger: true });
   const pick = await choose('New class',
     'What you clear is erased from this iPad. Anything you have not saved to Photos or Files will be gone.', opts);
-  if (pick === 'all') { clearAll(); window.dispatchEvent(new Event('boardcam:newclass')); }
+  if (pick === 'all') clearAll();
   else if (pick === 'keep') keepSlidesOnly();
 }
 
