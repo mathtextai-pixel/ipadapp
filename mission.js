@@ -131,11 +131,10 @@ async function openLesson(x, phase) {
 }
 
 /* ------------------------------------------------------------- who needs help
- * Groups come from the practice app's own teacher service, by student code. Until its sign-in is
- * ready this shows a made-up class. LIVE turns the real connection on. Results are held in memory
- * only: nothing about a student is written to this iPad, the board or a page. */
+ * Groups come from the practice app's own teacher service, by student code, after a sign-in. The
+ * made-up class is one tap away on the sign-in card. Results are held in memory only: nothing
+ * about a student is written to this iPad, the board or a page. */
 const Help = {
-  LIVE: false,
   URL: 'https://gorvcvovtxykqzrscayg.supabase.co',
   KEY: 'sb_publishable_CFzz592giYGX2XLp2rryeg_ohUSmG4o',   // public by design, as on the student site
   COURSE: 'Accelerated',   // the practice app covers Grade 7 so far
@@ -184,13 +183,13 @@ const Help = {
   },
 };
 async function helpSheet(cls, lesson, form) {
-  if (!Help.LIVE) { drawHelp(Help.SAMPLE, true); return; }
   if (form) Help.err = '';
   layer('<h3>Who needs help</h3><p>Getting the last check…</p>');
-  try { await Help.fetch(cls, lesson); Help.data ? drawHelp(Help.data, false) : layer('<h3>Who needs help</h3><p>No class has had a practice check yet.</p>' + CLOSE); } catch (e) {
+  try { await Help.fetch(cls, lesson); Help.data ? drawHelp(Help.data, false) : layer('<h3>Who needs help</h3><p>No class has had a practice check yet. When you open a check on the teacher page, the groups show up here.</p>' + CLOSE); } catch (e) {
     if (e.message === 'login') layer(`<h3>Sign in to see who needs help</h3><p>Use your practice app teacher login. BoardCam does not keep the password.</p>${Help.err ? '<p class="samp">' + esc(Help.err) + '</p>' : ''}
       <form id="mcLogin"><input id="mcMail" type="email" autocomplete="username" placeholder="Email" aria-label="Email"><input id="mcPass" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
-      <div class="mtwo"><button class="btn primary">Sign in</button><button class="btn" type="button" data-m="shut">Cancel</button></div></form>`);
+      <div class="mtwo"><button class="btn primary">Sign in</button><button class="btn" type="button" data-m="shut">Cancel</button></div></form>
+      <div class="mtwo"><button class="btn" type="button" data-m="madeUp">Look at a made-up class</button></div>`);
     else layer('<h3>Who needs help</h3><p>' + (e.message === 'not_teacher' ? 'That login is not set up as a teacher yet.' : 'Could not reach the practice app. Check the Wi-Fi and try again.') + '</p>' + CLOSE);
   }
 }
@@ -209,7 +208,8 @@ const Names = (() => {
   const keeps = B.isNative || navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   let saved = false;
   if (keeps) { const k = store.get('names', null); if (k && Array.isArray(k.list) && k.list.length) { map = new Map(k.list); at = k.at; saved = true; } }
-  const key = c => String(c).trim().toUpperCase().replace(/^0+(?=.)/, '');   // Sheets can drop the zero from 04
+  // Sheets can drop the zero from 04. A whole code such as OTTER-241 is kept as its animal, which is what the results show.
+  const key = c => String(c).trim().toUpperCase().replace(/^([A-Z]{2,12})-?\d{3}$/, '$1').replace(/^0+(?=.)/, '');
   return {
     get have() { return map ? map.size : 0; }, get on() { return on; }, get saved() { return saved; }, get at() { return at; }, keeps,
     // two columns, code then name, as Google Sheets copies them. Answers what is wrong, or ''.
@@ -234,7 +234,7 @@ const Names = (() => {
       return '';
     },
     of(c) { return on && map ? map.get(key(c)) || '' : ''; },
-    show() { on = true; clearTimeout(timer); timer = setTimeout(() => { Names.hide(); if (shown) drawHelp(shown, !Help.LIVE); }, 60000); },
+    show() { on = true; clearTimeout(timer); timer = setTimeout(() => { Names.hide(); if (shown) drawHelp(shown, shownMade); }, 60000); },
     hide() { on = false; clearTimeout(timer); },
     erase() { map = null; at = 0; saved = false; Names.hide(); localStorage.removeItem('bc.mc.names'); return localStorage.getItem('bc.mc.names') === null; },
   };
@@ -245,14 +245,14 @@ function namesSheet(msg) {
   layer(`<h3>${n ? 'Names on this iPad' : 'Names from your sheet'}</h3>
     ${n ? `<p><strong>${count} ${Names.saved ? 'saved on this iPad' : 'in memory'}</strong>, pasted ${new Date(Names.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}. When your sheet changes, copy the Code and Name columns again and paste them here. The new list replaces this one.</p>` : '<p>In your school Google Sheet, select the Code and Name columns and copy them. Then paste them here.</p>'}
     <p>${Names.keeps ? 'You paste once. The names are saved on this iPad, in BoardCam only, until you erase them. They are never sent anywhere. New class does not erase them. Keep a passcode on this iPad.' : 'In a browser tab the names are not saved, so they are gone when you close it. In the BoardCam app you paste them once.'}</p>
-    ${Help.LIVE ? '' : '<p class="samp">The class on this screen is made up, so try it with the made-up sheet first.</p>'}${msg ? `<p class="samp" role="alert">${esc(msg)}</p>` : ''}
+    ${shownMade ? '<p class="samp">You were looking at a made-up class, so try it with the made-up sheet first.</p>' : ''}${msg ? `<p class="samp" role="alert">${esc(msg)}</p>` : ''}
     <textarea id="mcPaste" rows="${n ? 3 : 6}" placeholder="Paste here" aria-label="Codes and names" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
     <div class="mtwo"><button class="btn primary" data-m="useNames">Use these names</button>${n ? '<button class="btn" data-m="erase">Erase names</button>' : ''}<button class="btn" data-m="help">Back</button></div>`);
 }
 const CLOSE = '<div class="mtwo"><button class="btn" data-m="shut">Close</button></div>';
 const mirror = () => (Names.on ? '<strong>Names are showing.</strong> ' : '') + (B.isNative ? 'The board never gets this list. If you turn on plain screen mirroring, the class would see it.' : 'If you are mirroring your iPad screen, the class can see this list.');
 function drawHelp(r, made) {
-  shown = r;
+  shown = r; shownMade = made;
   const ids = a => `<div class="mids">${a.map(i => `<b>${esc(Names.of(i) || i)}</b>`).join('')}</div>`, o = own();
   const many = !made && Help.list && Help.list.length > 1, had = !made && r.had && r.had.length > 1;
   layer(`<h3>Who needs help</h3><p>From the ${esc(r.lesson)} ${esc(r.title)} check. ${r.finished} of ${r.students.length} finished.${made ? ' <span class="samp">Made-up class, to show how it works.</span>' : ''}</p><p>${mirror()}</p>
@@ -270,15 +270,15 @@ async function helpBoard(i) {
   Names.hide();   // no names on screen while something goes to the board
   const r = shown, e = r.common[i].example;
   await putUp('help:' + r.lesson + ':' + i, 'A mistake to fix', 'Fix the mistake', Help.COURSE, Help.plain(e.prompt) + '\nSomeone wrote: ' + Help.plain(e.wrong) + '\nWhat would you tell them?', '#7b3fa0');
-  if (shown) drawHelp(r, !Help.LIVE);
+  if (shown) drawHelp(r, shownMade);
   draw();
 }
 
 /* ------------------------------------------------------------------ drawing */
 const layer = h => { $('#mcLayer').innerHTML = `<div class="msheet" data-m="shut"><div class="mcard" role="dialog" aria-modal="true">${h}</div></div>`; };
-const shut = () => { Names.hide(); $('#mcLayer').textContent = ''; shown = null; };
+const shut = () => { Names.hide(); $('#mcLayer').textContent = ''; shown = null; shownMade = false; };
 const seg = (name, label, list, cur) => `<div class="mseg" role="group" aria-label="${label}">${list.map(([v, t, x]) => `<button data-m="${name}:${v}" class="${String(v) === String(cur) ? 'on' : ''} ${x || ''}" aria-pressed="${String(v) === String(cur)}">${t}</button>`).join('')}</div>`;
-let cards = [], shown = null;   // shown: the help list on screen now
+let cards = [], shown = null, shownMade = false;   // shown: the help list on screen now; shownMade: it is the made-up class
 function card(cls, i) {
   const x = cards[i] = dayOf(cls, st.day + 1), date = plus(st.week, st.day);
   if (!x) return `<article class="mcls"><h2>${cls}</h2><p style="margin:0;color:#a8a8a8">${st.busy ? 'Looking at your planner…' : 'Nothing planned for this day.'}</p></article>`;
@@ -291,7 +291,7 @@ function card(cls, i) {
       <div><h3>${esc(x.title)}</h3><p>${esc(sub)}</p><div class="mtwo"><button class="btn primary" data-m="open:${i}" ${x.item ? '' : 'disabled'}>${open ? (n >= 0 ? 'Back to slide ' + (n + 1) : 'Back to slides') : x.item && x.item.id === 'none' ? 'Open the day' : 'Open slides'}</button>${x.id ? `<button class="btn" data-m="notes:${i}">Teacher notes</button>` : ''}</div>${x.item ? '' : '<p style="margin:8px 0 0">Opens once it is that week.</p>'}</div></div>
     ${ph.length ? `<div class="mjump" role="group" aria-label="Open the slides at">${ph.map(p => `<button data-m="ph:${i}:${p}" style="background:${PH[p][1]}">${PH[p][0]}</button>`).join('')}</div>` : ''}
     ${x.links.length ? `<h4>For students</h4><div class="mlk">${x.links.map((l, k) => `<div><span class="n">${esc(l.name === 'Jeopardy' ? 'Jeopardy game' : /^level /.test(l.name) ? 'Math World ' + l.name : l.name)}<small>${l.kind === 'class' ? 'You run this one' : KIND[l.kind]}</small></span><button class="plain" data-m="web:${i}:${k}">Open</button>${l.kind === 'class' ? '' : `<button data-m="link:${i}:${k}" class="${up(k) ? 'on' : ''}" aria-pressed="${!!up(k)}">${up(k) ? 'On the board' : 'Show on board'}</button>`}</div>`).join('')}</div>` : ''}
-    ${cls === Help.COURSE ? `<button class="mhelp" data-m="help">${PEOPLE}<span><strong>Who needs help</strong><small>${Help.LIVE ? 'From the last practice check, by student code' : 'Made-up class, to show how it works'}</small></span><em>Tap to show</em></button>` : ''}</article>`;
+    ${cls === Help.COURSE ? `<button class="mhelp" data-m="help">${PEOPLE}<span><strong>Who needs help</strong><small>From the last practice check, by student code</small></span><em>Tap to show</em></button>` : ''}</article>`;
 }
 function draw() {
   if (!st.open) return;
@@ -365,9 +365,9 @@ const DO = {
   web(i, k) { web(cards[i].links[k]); },
   async link(i, k) { const x = cards[i], l = x.links[k]; await putUp('link:' + x.date + ':' + x.cls + ':' + k, l.name + ' link', KIND[l.kind], x.cls, l.name + '\n1.  Open your Today bookmark.\n2.  Tap ' + KIND[l.kind] + '.', '#0f7b6c'); draw(); },
   down() { takeDown(); draw(); },
-  help() { helpSheet(); }, hl(l) { helpSheet(null, l); }, hb: helpBoard,
+  help() { shownMade ? drawHelp(Help.SAMPLE, true) : helpSheet(); }, madeUp() { drawHelp(Help.SAMPLE, true); }, hl(l) { helpSheet(null, l); }, hb: helpBoard,
   addNames() { namesSheet(); }, erase() { toast(Names.erase() ? 'Names erased from this iPad.' : 'Could not erase the names. Try again.', 2600); namesSheet(); },
-  names() { Names.on ? Names.hide() : Names.show(); drawHelp(shown, !Help.LIVE); },
+  names() { Names.on ? Names.hide() : Names.show(); drawHelp(shown, shownMade); },
   useNames() { const box = $('#mcPaste'), text = box.value; box.value = ''; takeNames(text); },
   out() { Help.out(); shut(); },
 };
@@ -376,7 +376,7 @@ function takeNames(text) {
   if (bad) { namesSheet(bad); return; }
   try { navigator.clipboard.writeText('').catch(() => {}); } catch (_) {}   // do not leave the list on the clipboard
   toast(Names.have + (Names.have === 1 ? ' name' : ' names') + (Names.saved ? ' saved on this iPad.' : Names.keeps ? ' ready, but this iPad could not save them.' : ' ready.') + ' They stay hidden until you tap.', 3500);
-  helpSheet();
+  DO.help();
 }
 // a paste is read straight from the clipboard, so the names never show in the box
 $('#mcLayer').addEventListener('paste', e => {
