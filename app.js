@@ -309,9 +309,10 @@ async function addPage(src, sw, sh, o = {}) {
   freeCanvas(c);
   const cap = makeCap({
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-    num: S.nextNum++, kind: o.kind || 'photo', page: o.page || null, blob, w, h, thumb, meta: o.meta || null,
+    num: S.nextNum++, kind: o.kind || 'photo', page: o.page || null, blob, w, h, thumb, meta: o.meta || null, strokes: o.strokes || [],
   });
   insertCap(cap, o.after === undefined ? activePane().cap : o.after);
+  if (cap.strokes.length) DB.putInk(cap);
   DB.putCap(cap).then(pagesChanged);
   return cap;
 }
@@ -690,6 +691,7 @@ async function openPdf(file, teacherFile, pre, post, open, after) {
     if (task) task.destroy().catch(() => {});
     busy(null);
   }
+  if (first && file) { try { localStorage.setItem('bc.deckName', file.name); } catch (_) {} }   // Mission Control reads the lesson from it
   if (first) {
     if (S.split) toggleSplit();
     showInActive(first);
@@ -2551,6 +2553,6 @@ if (IS_BOARD) {
   const ready = restore();
   // what Mission Control (mission.js) uses; it stays off until it is switched on under More
   window.BoardCam = { S, Week, Teach, Timer, toast, openMenu, closeMenus, doAct, addPage, deleteCapture, showInActive, drawTextSlide,
-    ready, isNative: !!NATIVE, SLIDE_EDGE, current: () => activePane().cap || null };
+    ready, isNative: !!NATIVE, SLIDE_EDGE, current: () => activePane().cap || null, deckName: () => { try { return localStorage.getItem('bc.deckName') || ''; } catch (_) { return ''; } } };
 }
 })();

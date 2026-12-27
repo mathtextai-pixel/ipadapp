@@ -18,8 +18,8 @@
 <body>
 <div id="app">
   <header id="toolbar">
-    <button class="tb" id="mcBtn" hidden title="Today's lessons, student links and who needs help">
-      <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="9" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/></svg>Mission Control
+    <button class="tb" id="mcBtn" hidden title="Your students' screens, and who needs help">
+      <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="9" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/></svg>Mission Control<em id="mcCount" hidden></em>
     </button>
     <button class="tb primary" data-act="camera" title="Camera">
       <svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13.5" r="3.8"/></svg>Camera
@@ -207,7 +207,6 @@
 <input type="file" id="fileImport" accept="image/*" multiple hidden>
 <section id="mission" hidden aria-label="Mission Control"></section>
 <div id="mcLayer"></div>
-<div id="mcPage" hidden></div>
 <div id="toast"></div>
 
 <script src="mascot.js"></script>

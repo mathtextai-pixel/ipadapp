@@ -1,198 +1,262 @@
-/* Mission Control — the day at a glance: each class's lesson, the links for students,
- * who needs help, and what the class can see right now.
+/* Mission Control — the students' screens, from the teacher's iPad: five buttons (POD, Go over it,
+ * Eyes up, CYU, Practice), who has finished, who needs help, and the groups.
  *
- * Off until it is switched on under More. It reads the same courier link as "This week" and
- * uploads nothing. It is drawn on the iPad only: the native app sends the board one page, never
- * this screen. Plain screen mirroring shows the whole iPad, this screen included.
+ * Off until it is switched on under More. It talks to the practice app's teacher service after a
+ * sign-in. A student is an animal here. Nothing about a student is written to this iPad or the
+ * board: results are held in memory, and the board gets a problem and a percent, never who.
+ *
+ * It is drawn on the iPad only: the native app sends the board one page, never this screen. Plain
+ * screen mirroring shows the whole iPad, this screen included.
+ *
+ * The slides keep working with no internet. A button that can't be sent waits, says so, and keeps
+ * trying; pressing another one takes its place.
  */
 (() => {
 'use strict';
 const B = window.BoardCam;
 if (!B) return;   // the board copy
-const { S, Week, Teach, toast } = B;
+const { S, toast } = B;
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem('bc.mc.' + k)); return v == null ? d : v; } catch (_) { return d; } }, set(k, v) { try { localStorage.setItem('bc.mc.' + k, JSON.stringify(v)); } catch (_) {} } };
 
-const CLASSES = ['Math 6', 'Accelerated'];
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-const PH = { launch: ['Launch', '#7b3fa0'], boards: ['Boards', '#0f7b6c'], extra: ['Activity', '#7b3fa0'], special: ['Activity', '#7b3fa0'], test: ['Test', '#b42318'], notes: ['Notes', '#b5610f'], check: ['Check', '#1e5fa8'], book: ['Book', '#475569'], done: ['Finished', '#0f7b6c'] };
-const KIND = { review: 'Review', class: 'Jeopardy', game: 'Game' };   // Review and Game are the students' Today page's own words; it leaves out Jeopardy, which the teacher runs
-const PEOPLE = '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.4"/><path d="M2.5 20c.5-4 3-6 6.5-6s6 2 6.5 6M16 5a3.2 3.2 0 0 1 0 6M18 14.5c2 .8 3.2 2.7 3.5 5.5"/></svg>';
+const I = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const MODES = {
+  pod: { name: 'POD', sub: 'All start the 4 problems', dark: '#7b3fa0', light: '#c79be0', icon: I('<rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 9l1.500 1.500L12 8M8 15l1.500 1.500L12 14M15 9.500h2M15 15.500h2"/>') },
+  over: { name: 'Go over it', sub: 'Results on the board', dark: '#a4550b', light: '#f0a860', icon: I('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>') },
+  eyes: { name: 'Eyes up', sub: 'Pauses their screens', dark: '#5b6474', light: '#d5dae3', icon: I('<path d="M2 12s3.500-6.500 10-6.500S22 12 22 12s-3.500 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>') },
+  cyu: { name: 'CYU', sub: 'All start the 4 problems', dark: '#1e63c4', light: '#86b6ee', icon: I('<circle cx="12" cy="12" r="9"/><path d="M8 12.500l2.800 2.800L16.500 9"/>') },
+  practice: { name: 'Practice', sub: 'Each on their own', dark: '#0f7b6c', light: '#5fc9b8', icon: I('<path d="M4 20l1-4L16.500 4.500a2.100 2.100 0 0 1 3 3L8 19z"/><path d="M14 7l3 3"/>') },
+};
+const TASKS = ['pod', 'cyu'], LABEL = { pod: 'POD', cyu: 'CYU' };
+const mmss = n => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0');
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16)));
 
-/* ---- dates: all of them are the iPad's own calendar days, yyyy-mm-dd */
-const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-const at = s => new Date(s + 'T12:00:00');
-const plus = (s, n) => { const d = at(s); d.setDate(d.getDate() + n); return iso(d); };
-const today = () => iso(new Date());
-// this week's Monday; on Saturday and Sunday, next week's, as the courier does it
-const thisWeek = () => { const d = new Date(), n = (d.getDay() + 6) % 7; return plus(iso(d), n > 4 ? 7 - n : -n); };
-const say = (s, o) => at(s).toLocaleDateString('en-US', o);
+/* v: the class as the service last told it. want: a button that has not got through yet. */
+const st = { on: store.get('on', false), open: false, list: null, cls: store.get('class', ''), lesson: '', v: null, at: 0, tab: 'help', who: null, up: false, want: null, err: '', login: '', undoAt: 0 };
 
-/* ---- a week to look at before the planner has one: real lessons, not the real plan */
-const SAMPLE = { week: '2027-01-04', plan: { 'Math 6': ['G6_L4-6', 'G6_L4-6', 'G6_L4-7', 'G6_L4-6', 'G6_L4-8'], 'Accelerated': ['G7_L5-2', 'G7_L5-2_Day2', 'G7_L5-3', 'G7_L5-3_Day2', 'G7_L5-4'] },
-  note: { 'Math 6|4': 'Review' },
-  // names only, for before the courier link is pasted; the links come with the lesson list
-  lessons: {
-    "G6_L4-6": { n: "4-6", t: "Understand and Write Inequalities", links: [] },
-    "G6_L4-7": { n: "4-7", t: "Solve Inequalities", links: [] },
-    "G6_L4-8": { n: "4-8", t: "Understand Dependent and Independent Variables", links: [] },
-    "G7_L5-2": { n: "5-2", t: "Solve Two-Step Equations", links: [] },
-    "G7_L5-2_Day2": { n: "5-2", t: "Day 2: Digit Hunt", links: [] },
-    "G7_L5-3": { n: "5-3", t: "Solve Equations Using the Distributive Property", links: [] },
-    "G7_L5-3_Day2": { n: "5-3", t: "Day 2: What Do the Bags Really Cost?", links: [] },
-    "G7_L5-4": { n: "5-4", t: "Solve Inequalities Using Addition or Subtraction", links: [] } } };
-
-const st = { on: store.get('on', false), open: false, week: thisWeek(), day: 0, view: store.get('view', 'both'), sample: false, busy: false, err: '', plan: null };
-
-/* ------------------------------------------------------------- the planner
- * do=load gives a week's plan and the lesson list with its student links; the plain request
- * gives this week's decks with their puzzle, POD and files. Both are kept for when Wi-Fi drops. */
-const slim = d => ({ week: d.week, cells: d.cells, at: Date.now(),
-  lessons: Object.fromEntries((d.lessons || []).map(l => [l.id, { n: l.lesson, t: l.title, links: (l.links || []).filter(x => KIND[x.kind] && /^https:\/\//.test(x.url)) }])) });
-async function load() {
-  const week = st.week;
-  const kept = store.get('plan', null);
-  st.plan = kept && kept.week === week ? kept : null;
-  st.err = '';
-  if (!Week.link()) { draw(); return; }
-  st.busy = true; draw();
-  const jobs = [Week.getJson({ do: 'load', week }).then(j => {
-    const p = slim(j.data);
-    if (st.week !== week) return;
-    st.plan = p;
-    if (week === thisWeek()) store.set('plan', p);
-    store.set('lessons', p.lessons);
-  })];
-  if (week === thisWeek()) jobs.push(Week.refresh());
-  try { await Promise.all(jobs); } catch (e) { console.error('planner', e && e.message); if (st.week === week) st.err = 'x'; }
-  if (st.week === week) { st.busy = false; draw(); }
-}
-const lessons = () => (st.plan && st.plan.lessons) || store.get('lessons', {});
-
-/* one class on one day: { title, sub, links, item (what Week.pick opens), day2 } or null */
-function dayOf(cls, d) {
-  const date = plus(st.week, d - 1), ls = lessons();
-  const cell = st.sample ? { lesson: SAMPLE.plan[cls][d - 1], note: SAMPLE.note[cls + '|' + d] || '' } : ((st.plan && st.plan.cells) || {})[cls + '|' + d];
-  const live = !st.sample && st.week === thisWeek() ? ((Week.saved() || {}).items || []).find(x => x.group === cls && x.open && x.open.date === date) : null;
-  if (!cell && !live) return null;
-  const c = cell || {}, set = c.type === 'test' || c.type === 'special';
-  const l = !set && c.lesson ? ls[c.lesson] || (st.sample && SAMPLE.lessons[c.lesson]) || { n: c.lesson.replace(/^G\d_L|_.*$/g, ''), t: '', links: [] } : null;
-  if (!l && !live && !c.note && !c.type) return null;
-  const with_ = live ? (live.pre || []).filter(p => p.id !== 'text').map(p => p.title) : [];
-  const note = String(c.note || '').split('\n')[0].slice(0, 80);
-  let item = live || null;
-  if (!item && l) item = { id: 'gh:' + c.lesson + '_Deck.pdf', name: c.lesson + '_Deck.pdf', modified: '', group: cls, label: DAYS[d - 1] + ' · ' + l.n + ' ' + l.t,
-    mate: { id: 'gh:' + c.lesson + '_Deck_Teacher.pdf', name: c.lesson + '_Deck_Teacher.pdf', modified: '' }, open: { date, letter: '', notes: [], getout: 'your math packet and a pencil' } };
-  return { date, cls, id: l ? c.lesson : '', title: l ? (l.n + ' ' + l.t).trim() : note || (c.type === 'test' ? 'Test' : c.type === 'special' ? 'Special activity' : 'Warm-up'),
-    sub: [l ? note : '', with_.length ? 'With ' + with_.join(' and ').toLowerCase().replace(/problem of the day|\bpod\b/, 'POD') : ''].filter(Boolean).join('. '),
-    links: l ? l.links : [], item, plain: l && !/_Day2/.test(c.lesson) };
-}
-
-/* ------------------------------------------------- what is open, and what the board shows */
-const rec = () => store.get('deck', null);
-const deckCaps = () => { const r = rec(); return r ? S.captures.filter(c => c.deck === r.deck) : []; };
-const isOpen = x => { const r = rec(); return !!(r && x && r.date === x.date && r.cls === x.cls && r.id === (x.id || '') && deckCaps().length); };
-const own = () => S.captures.find(c => c.meta && c.meta.mc) || null;   // the page this screen put up
-const lastSlide = () => { const c = B.current(); if (c && !(c.meta && c.meta.mc)) return c; const o = own(), i = S.captures.indexOf(o); return S.captures[i - 1] || S.captures[i + 1] || null; };
-function takeDown() { const o = own(); if (!o) return; const back = lastSlide(); if (back && B.current() === o) B.showInActive(back); B.deleteCapture(o, true); }
-let putting = false;
-async function putUp(key, title, bar, sub, text, colour) {
-  if (putting) return;
-  putting = true;
-  try {
-    const was = own();
-    if (was && was.meta.mc === key) { takeDown(); return; }
-    takeDown();
-    const c = document.createElement('canvas');
-    B.drawTextSlide(c, bar, sub, text, colour, { mascot: true });
-    const cap = await B.addPage(c, c.width, c.height, { kind: 'slide', maxEdge: B.SLIDE_EDGE, meta: { mc: key, title } });
-    c.width = c.height = 0;
-    B.showInActive(cap);
-  } finally { putting = false; }
-}
-
-/* ------------------------------------------------------------ opening a lesson */
-async function openLesson(x, phase) {
-  if (!x || !x.item) return;
-  if (!isOpen(x)) {
-    if (!Week.link()) { Week.askLink(); toast('Paste your courier link first. It is the same one This week uses.', 3500); return; }
-    takeDown();
-    const first = await Week.pick(x.item);
-    if (!first) { draw(); return; }
-    store.set('deck', { deck: first.deck, date: x.date, cls: x.cls, id: x.id || '' });
-  } else takeDown();
-  let to = null;
-  if (phase) to = deckCaps().find(c => (phase === 'teacher' ? c.teacher : c.meta && c.meta.ph === phase));
-  if (phase === 'teacher') { const cur = B.current(); if (cur && cur.teacher) to = null; if (!Teach.on) Teach.toggle(); }
-  if (to) B.showInActive(to);
-  else if (phase && phase !== 'teacher') toast('This lesson has no ' + PH[phase][0] + ' slides.');
-  hide();
-}
-
-/* ------------------------------------------------------------- who needs help
- * Groups come from the practice app's own teacher service, by student code, after a sign-in. The
- * made-up class is one tap away on the sign-in card. Results are held in memory only: nothing
- * about a student is written to this iPad, the board or a page. */
-const Help = {
+/* ------------------------------------------------------- the practice app's teacher service */
+const App = {
   URL: 'https://gorvcvovtxykqzrscayg.supabase.co',
   KEY: 'sb_publishable_CFzz592giYGX2XLp2rryeg_ohUSmG4o',   // public by design, as on the student site
-  COURSE: 'Accelerated',   // the practice app covers Grade 7 so far
-  SAMPLE: { lesson: '5-1', title: 'Write Two-Step Equations', finished: 11, students: { length: 13 }, waiting: ['15', '19'],
-    focus: { item: 3, name: 'Parentheses' },
-    groups: [{ key: 'with_you', what: 'Start with you', book: 'mild', ids: ['04', '11', '17'] }, { key: 'practice', what: 'Practice, then check in', book: 'medium', ids: ['08', '22', '03'] }, { key: 'stretch', what: 'Go further', book: 'spicy', ids: ['02', '06', '09', '13', '20'] }],
-    common: [
-      { item: 3, count: 4, ids: ['04', '11', '17', '08'], example: { prompt: 'On each of 4 days, Sam ran the same loop and then 1 more mile. Sam ran 20 miles in all. Write an equation for the loop, m.', wrong: '4m + 1 = 20', right: '4(m + 1) = 20', message: 'This counts the 1 mile only once. Every day has the extra mile.' } },
-      { item: 1, count: 2, ids: ['04', '22'], example: { prompt: 'A pool charges $5 to enter plus $2 for each slide ride. Mia paid $13. Write an equation for the rides, r.', wrong: '5r + 2 = 13', right: '2r + 5 = 13', message: 'This multiplies the entry fee by the rides. The $5 is paid once.' } }] },
-  tok: null, data: null, list: null, err: '',
-  // the service writes math in LaTeX; the board page and the list need plain text
-  plain(t) {
-    let s = String(t == null ? '' : t).replace(/\\\(|\\\)|\$(?=\\)/g, '').replace(/\\left|\\right|\\displaystyle/g, '');
-    for (let i = 0; i < 4; i++) s = s.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, (_, a, b) => (/^[\w.]+$/.test(a) ? a : '(' + a + ')') + '/' + (/^[\w.]+$/.test(b) ? b : '(' + b + ')'));
-    const W = { cdot: '·', times: '×', div: '÷', le: '≤', leq: '≤', ge: '≥', geq: '≥', lt: '<', gt: '>', ne: '≠', neq: '≠', quad: ' ' };
-    return s.replace(/\\(?:text|mathrm)\{([^{}]*)\}/g, '$1').replace(/\\([a-z]+) ?/gi, (m, w) => (W[w] ? W[w] + (/[<>≤≥≠]/.test(W[w]) ? ' ' : '') : '')).replace(/\\([$%,; ])/g, (m, c) => (/[$%]/.test(c) ? c : ' ')).replace(/[{}]/g, '').replace(/ {2,}/g, ' ').trim();
+  tok: null,
+  get known() { return !!store.get('teacher', null); },
+  async post(path, headers, body) {   // a request that hangs is given up on, so it can be tried again
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 12000);
+    try {
+      const r = await fetch(this.URL + path, { method: 'POST', headers: Object.assign({ apikey: this.KEY, 'Content-Type': 'application/json' }, headers), body: JSON.stringify(body), signal: stop.signal });
+      return { status: r.status, ok: r.ok, j: await r.json().catch(() => ({})) };
+    } catch (_) { throw new Error('down'); } finally { clearTimeout(t); }
   },
   async auth(grant, body) {
-    const r = await fetch(this.URL + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: this.KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.access_token) throw new Error(r.status === 400 || r.status === 401 ? 'login' : 'down');
+    const { ok, status, j } = await this.post('/auth/v1/token?grant_type=' + grant, {}, body);
+    if (!ok || !j.access_token) throw new Error(status === 400 || status === 401 ? 'login' : 'down');
     this.tok = { a: j.access_token, until: Date.now() + (j.expires_in - 60) * 1000 };
     store.set('teacher', j.refresh_token);
   },
+  renewing: null,
   async ask(body) {
     if (!this.tok || this.tok.until < Date.now()) {
       const refresh = store.get('teacher', null);
       if (!refresh) throw new Error('login');
-      await this.auth('refresh_token', { refresh_token: refresh });
+      // one renewal at a time: a second one would find the first one's ticket already used
+      this.renewing = this.renewing || this.auth('refresh_token', { refresh_token: refresh }).finally(() => { this.renewing = null; });
+      try { await this.renewing; } catch (e) { if (e.message === 'login') this.out(); throw e; }
     }
-    const r = await fetch(this.URL + '/functions/v1/teacher', { method: 'POST', headers: { apikey: this.KEY, Authorization: 'Bearer ' + this.tok.a, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (r.status === 401 || r.status === 403) { this.out(); throw new Error(r.status === 403 ? 'not_teacher' : 'login'); }
-    if (!r.ok) throw new Error('down');
-    return r.json();
+    const { ok, status, j } = await this.post('/functions/v1/teacher', { Authorization: 'Bearer ' + this.tok.a }, body);
+    if (status === 401 || status === 403) { this.out(); throw new Error(status === 403 ? 'not_teacher' : 'login'); }
+    if (!ok) throw new Error(status < 500 && j.error ? j.error : 'down');
+    return j;
   },
-  out() { this.tok = this.data = this.list = null; store.set('teacher', null); },
-  async fetch(cls, lesson) {
-    const o = await this.ask({ action: 'overview' });
-    this.list = o.classes.filter(c => Object.keys(c.checks || {}).length);
-    const c = this.list.find(x => x.id === (cls || store.get('helpClass', ''))) || this.list[0];
-    if (!c) { this.data = null; return; }
-    store.set('helpClass', c.id);
-    const had = o.lessons.map(l => l.id).filter(id => c.checks[id]);
-    const r = await this.ask({ action: 'results', class_id: c.id, lesson: had.includes(lesson) ? lesson : had[had.length - 1] });
-    this.data = Object.assign(r, { cls: c.id, had });
-  },
+  out() { this.tok = null; store.set('teacher', null); },
 };
-async function helpSheet(cls, lesson, form) {
-  if (form) Help.err = '';
-  layer('<h3>Who needs help</h3><p>Getting the last check…</p>');
-  try { await Help.fetch(cls, lesson); Help.data ? drawHelp(Help.data, false) : layer('<h3>Who needs help</h3><p>No class has had a practice check yet. When you open a check on the teacher page, the groups show up here.</p>' + CLOSE); } catch (e) {
-    if (e.message === 'login') layer(`<h3>Sign in to see who needs help</h3><p>Use your practice app teacher login. BoardCam does not keep the password.</p>${Help.err ? '<p class="samp">' + esc(Help.err) + '</p>' : ''}
-      <form id="mcLogin"><input id="mcMail" type="email" autocomplete="username" placeholder="Email" aria-label="Email"><input id="mcPass" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
-      <div class="mtwo"><button class="btn primary">Sign in</button><button class="btn" type="button" data-m="shut">Cancel</button></div></form>
-      <div class="mtwo"><button class="btn" type="button" data-m="madeUp">Look at a made-up class</button></div>`);
-    else layer('<h3>Who needs help</h3><p>' + (e.message === 'not_teacher' ? 'That login is not set up as a teacher yet.' : 'Could not reach the practice app. Check the Wi-Fi and try again.') + '</p>' + CLOSE);
-  }
+
+/* -------------------------------------------------------------------- math
+ * The service writes math in LaTeX between \( \). A few commands are all it uses, so they are
+ * read here once, then drawn as HTML on this screen and on a canvas for the board. */
+const SYM = { cdot: '·', times: '×', div: '÷', le: '≤', leq: '≤', ge: '≥', geq: '≥', lt: '<', gt: '>', ne: '≠', neq: '≠', approx: '≈', quad: '  ', '%': '%', $: '$', ' ': ' ', ',': ' ', ';': ' ', ':': ' ', '{': '{', '}': '}' };
+function readTex(tex) {
+  const s = String(tex).replace(/\\left|\\right|\\displaystyle|\\!/g, '');
+  let i = 0;
+  const group = () => { if (s[i] !== '{') return s[i] === '\\' ? [one()] : [{ t: s[i++] || '' }]; i++; const out = run('}'); i++; return out; };
+  const one = () => {
+    if (s[i] !== '\\') return { t: s[i++] };
+    const cmd = /^\\([a-zA-Z]+|.)/.exec(s.slice(i)) || ['\\', ''];
+    i += cmd[0].length;
+    const c = cmd[1];
+    if (/^[dt]?frac$/.test(c)) return { frac: [group(), group()] };
+    if (c === 'overline') return { over: group() };
+    if (/^(text|mathrm|operatorname)$/.test(c)) { const g = group(); return { words: g.map(x => x.t || '').join('') }; }
+    if (/[a-z]/i.test(c)) while (s[i] === ' ') i++;
+    return { t: SYM[c] == null ? '' : SYM[c] };
+  };
+  const run = end => {
+    const out = [];
+    while (i < s.length && s[i] !== end) {
+      if (s[i] === '^') { i++; out.push({ sup: group() }); } else if (s[i] === '{') out.push(...group()); else if (s[i] === '}') i++; else out.push(one());
+    }
+    return out;
+  };
+  // An operator between two things gets room around it; a minus in front of something does not.
+  const space = list => {
+    const out = []; let before = false;   // is there something to the left?
+    for (const n of list) {
+      for (const k of ['frac']) if (n[k]) n[k] = n[k].map(space);
+      if (n.sup) n.sup = space(n.sup); if (n.over) n.over = space(n.over);
+      if (n.t === ' ') { if (out.length && !/ $/.test(out[out.length - 1].t || '')) out.push({ t: ' ' }); continue; }
+      if (n.t === '-') { out.push({ t: before ? ' − ' : '−' }); before = false; } else if (n.t && /^[+=<>≤≥≠·×÷≈]$/.test(n.t)) { out.push({ t: ' ' + n.t + ' ' }); before = false; } else { out.push(n); before = !(n.t && /^[(,]$/.test(n.t)); }
+    }
+    const flat = [];
+    for (const n of out) { const p = flat[flat.length - 1]; if (n.t != null && p && p.t != null) p.t = (p.t + n.t).replace(/ {2,}/g, ' '); else flat.push(Object.assign({}, n)); }
+    return flat;
+  };
+  return space(run());
 }
+const letters = t => t.split(/([a-z])/i);   // odd entries are variables, set in italics
+const nodeHtml = n => n.frac ? `<span class="frac"><span>${n.frac[0].map(nodeHtml).join('')}</span><span>${n.frac[1].map(nodeHtml).join('')}</span></span>`
+  : n.sup ? `<sup>${n.sup.map(nodeHtml).join('')}</sup>` : n.over ? `<span class="ovl">${n.over.map(nodeHtml).join('')}</span>` : n.words != null ? esc(n.words) : letters(n.t).map((p, k) => (k % 2 ? `<i class="m">${p}</i>` : esc(p))).join('');
+const parts = text => String(text == null ? '' : text).split(/(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/).filter(Boolean).map(p => (/^\\[([]/.test(p) ? { tex: readTex(p.slice(2, -2)), block: p[1] === '[' } : { text: p }));
+const html = text => parts(text).map(p => (p.tex ? `<span class="mth">${p.tex.map(nodeHtml).join('')}</span>${p.block ? ' ' : ''}` : esc(p.text))).join('');
+
+/* ------------------------------------------------------------- the board page */
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', SERIF = '"Times New Roman", Georgia, serif';
+function pen(x, weight) {
+  const font = (size, italic) => { x.font = italic ? `italic ${weight} ${size}px ${SERIF}` : `${weight} ${size}px ${FONT}`; };
+  // { w, up, down } of a node, and drawing it with its baseline at y
+  const row = (list, size) => list.reduce((a, n) => { const m = box(n, size); return { w: a.w + m.w, up: Math.max(a.up, m.up), down: Math.max(a.down, m.down) }; }, { w: 0, up: size * 0.76, down: size * 0.24 });
+  function box(n, size) {
+    if (n.frac) { const s = size * 0.8, a = row(n.frac[0], s), b = row(n.frac[1], s); return { w: Math.max(a.w, b.w) + size * 0.36, up: size * 0.34 + a.up + a.down, down: b.up + b.down - size * 0.16, a, b, s }; }
+    if (n.sup) { const a = row(n.sup, size * 0.62); return { w: a.w + size * 0.04, up: size * 0.42 + a.up, down: 0 }; }
+    if (n.over) { const a = row(n.over, size); return { w: a.w, up: a.up + size * 0.12, down: a.down }; }
+    let w = 0;
+    (n.words != null ? [n.words] : letters(n.t)).forEach((p, k) => { if (!p) return; font(size, k % 2); w += x.measureText(p).width; });
+    return { w, up: size * 0.76, down: size * 0.24 };
+  }
+  function put(n, left, y, size) {
+    const m = box(n, size);
+    if (n.frac) {
+      const mid = y - size * 0.29;
+      line(n.frac[0], left + (m.w - m.a.w) / 2, mid - size * 0.07 - m.a.down, m.s);
+      line(n.frac[1], left + (m.w - m.b.w) / 2, mid + size * 0.07 + m.b.up, m.s);
+      x.fillRect(left + size * 0.09, mid - size * 0.028, m.w - size * 0.18, size * 0.056);
+    } else if (n.sup) line(n.sup, left + size * 0.04, y - size * 0.42, size * 0.62);
+    else if (n.over) { line(n.over, left, y, size); x.fillRect(left, y - size * 0.86, m.w, size * 0.05); } else {
+      let at = left;
+      (n.words != null ? [n.words] : letters(n.t)).forEach((p, k) => { if (!p) return; font(size, k % 2); x.fillText(p, at, y); at += x.measureText(p).width; });
+    }
+    return m.w;
+  }
+  const line = (list, left, y, size) => list.reduce((at, n) => at + put(n, at, y, size), left);
+  // Text with math in it, wrapped to a width. Math never breaks across lines unless it is wider than the box.
+  function layout(text, size, width) {
+    const lines = []; let now = [], w = 0;
+    const end = center => { if (now.length) lines.push({ items: now, w, center, up: Math.max(...now.map(i => i.up)), down: Math.max(...now.map(i => i.down)) }); now = []; w = 0; };
+    const add = it => { if (now.length && w + it.w > width) end(); if (!now.length && it.gap) return; now.push(it); w += it.w; };
+    for (const p of parts(text)) {
+      if (p.tex) {
+        const s = p.block ? size * 1.35 : size, m = row(p.tex, s);
+        if (p.block) end();
+        add({ tex: p.tex, size: s, w: m.w, up: m.up, down: m.down });
+        if (p.block) end(true);
+      } else for (const word of p.text.split(/(\s+)/)) {
+        if (!word) continue;
+        if (/\n/.test(word)) { end(); continue; }
+        font(size, false);
+        const gap = /^\s+$/.test(word);
+        add({ word: gap ? ' ' : word, gap, w: x.measureText(gap ? ' ' : word).width, up: size * 0.76, down: size * 0.24 });
+      }
+    }
+    end();
+    const lead = size * 0.34;
+    return { lines, size, lead, h: lines.reduce((h, l) => h + l.up + l.down + lead, -lead), w: Math.max(0, ...lines.map(l => l.w)) };
+  }
+  function fit(text, width, height, big, small) {
+    let size = big, l = layout(text, size, width);
+    while (size > small && (l.h > height || l.w > width)) { size -= 4; l = layout(text, size, width); }
+    return l;
+  }
+  function draw(l, left, top, width) {
+    let y = top;
+    for (const n of l.lines) {
+      y += n.up;
+      let at = n.center ? left + (width - n.w) / 2 : left;
+      for (const i of n.items) { if (i.word) { font(l.size, false); x.fillText(i.word, at, y); } else line(i.tex, at, y, i.size); at += i.w; }
+      y += n.down + l.lead;
+    }
+    return y - l.lead;
+  }
+  return { fit, draw };
+}
+// The problem, how the class did, the wrong answer most of them share, and the right one when it is time. Never who.
+function drawOver(c, o) {
+  const W = 2400, H = 1350, M = 90;
+  c.width = W; c.height = H;
+  const x = c.getContext('2d'), say = pen(x, 400), bold = pen(x, 700);
+  const text = (t, px, y, size, weight, colour, align) => { x.font = `${weight} ${size}px ${FONT}`; x.fillStyle = colour; x.textAlign = align || 'left'; x.fillText(t, px, y); x.textAlign = 'left'; };
+  const panel = (px, y, w, h, fill, dash) => { x.beginPath(); x.roundRect(px, y, w, h, 34); if (fill) { x.fillStyle = fill; x.fill(); } if (dash) { x.strokeStyle = '#9aa3b2'; x.lineWidth = 6; x.setLineDash([22, 16]); x.stroke(); x.setLineDash([]); } };
+  x.textBaseline = 'alphabetic';
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  x.fillStyle = '#7b3fa0'; x.fillRect(0, 0, W, 130);
+  text(`GO OVER THE ${LABEL[o.task]}`, M, 84, 54, 700, '#fff');
+  text(`Problem ${o.item} of ${o.total}`, M + 760, 84, 54, 400, '#fff');
+  panel(W - M - 380, 28, 380, 76, '#fff'); text('Eyes up here', W - M - 190, 82, 44, 700, '#16181d', 'center');
+
+  const low = 890, room = W - 2 * M;   // the bottom part keeps its place, so ink on the problem stays right
+  x.fillStyle = '#16181d';
+  const many = o.choices.length > 0, q = (o.prompt.length > 110 ? say : bold).fit(o.prompt, room, many ? 380 : 640, 96, 50);
+  let y = (o.prompt.length > 110 ? say : bold).draw(q, M, 200, room);
+  if (many) {
+    const two = o.choices.length > 2 ? 2 : 1, cw = (room - 60) / 2, rows = Math.ceil(o.choices.length / two), h = Math.min(150, (low - 40 - y - 40) / rows);
+    o.choices.forEach((t, k) => {
+      const px = M + (k % two) * (cw + 60), py = y + 40 + Math.floor(k / two) * h, l = say.fit(t, cw - 120, h - 14, 70, 34);
+      text('ABCDEF'[k], px, py + Math.max(l.lines[0].up, 50), 54, 700, '#7b3fa0');
+      x.fillStyle = '#16181d'; say.draw(l, px + 90, py, cw - 120);
+    });
+  }
+  const ph = H - low - 60, pw = 620;
+  panel(M, low, pw, ph, '#7b3fa0');
+  text(o.pct + '%', M + 48, low + 220, 210, 700, '#fff');
+  text('got it on the', M + 52, low + 300, 52, 400, '#fff'); text('first try', M + 52, low + 362, 52, 400, '#fff');
+  const bw = (room - pw - 100) / 2, x1 = M + pw + 50, x2 = x1 + bw + 50;
+  const card = (px, title, body, fill, dash) => {
+    panel(px, low, bw, ph, fill, dash);
+    x.fillStyle = dash ? '#525a67' : '#16181d';
+    if (!body) { const l = say.fit(title, bw - 90, ph - 80, 58, 40); say.draw(l, px + 45, low + Math.max(40, (ph - l.h) / 2), bw - 90); return; }
+    text(title, px + 45, low + 78, 44, 400, '#525a67');
+    x.fillStyle = '#16181d';
+    const l = say.fit(body, bw - 90, ph - 150, 100, 38);
+    say.draw(l, px + 45, low + 110 + Math.max(0, (ph - 150 - l.h) / 2), bw - 90);
+  };
+  if (o.common) card(x1, 'The most common wrong answer', o.common, '#fdf0d5'); else card(x1, o.pct === 100 ? 'Nobody missed this one.' : 'No wrong answer came up twice.', '', '#fdf0d5');
+  if (o.shown) card(x2, 'Answer', o.answer, '#e3f4e6'); else card(x2, o.pct === 100 ? 'How do you know it is right?' : 'What went wrong? Fix it with your neighbor.', '', '', true);
+}
+
+/* ------------------------------------------------- what the board shows */
+const own = () => S.captures.find(c => c.meta && c.meta.mc) || null;   // the page this screen put up
+const lastSlide = () => { const c = B.current(); if (c && !(c.meta && c.meta.mc)) return c; const i = S.captures.indexOf(own()); return S.captures[i - 1] || S.captures[i + 1] || null; };
+function takeDown() { st.up = false; const o = own(); if (!o) return; const back = lastSlide(); if (back && B.current() === o) B.showInActive(back); B.deleteCapture(o, true); }
+const shared = p => (p.common && p.common.n > 1 ? p.common.text : '');   // one student's own answer never goes on the board
+let putting = Promise.resolve();
+// Swaps the page without the slide flashing up in between. Ink on the same problem stays.
+function putUp(item, shown) {
+  const v = st.v, p = v && v.problems[item - 1];
+  if (!p) return;
+  st.up = true;
+  const job = { task: v.now.task, item, total: v.total, prompt: p.board.prompt, choices: p.board.choices, answer: p.board.answer, pct: p.pct == null ? 0 : p.pct, common: shared(p), shown };
+  putting = putting.then(async () => {
+    if (!st.up) return;
+    const was = own(), problem = job.task + ':' + v.now.lesson + ':' + item, key = problem + ':' + (shown ? 1 : 0) + ':' + job.pct;
+    if (was && was.meta.mc === key) { if (B.current() !== was) B.showInActive(was); return; }
+    const c = document.createElement('canvas');
+    drawOver(c, job);
+    const cap = await B.addPage(c, c.width, c.height, { kind: 'slide', maxEdge: B.SLIDE_EDGE, after: was || undefined, strokes: was && was.meta.problem === problem ? was.strokes.slice() : [],
+      meta: { mc: key, problem, title: LABEL[job.task] + ', problem ' + item } });
+    c.width = c.height = 0;
+    B.showInActive(cap);
+    for (const o of S.captures.filter(k => k.meta && k.meta.mc && k !== cap)) B.deleteCapture(o, true);
+  }).catch(e => { console.error(e); toast('Could not put that on the board. Try again.'); }).then(draw);
+}
+
 /* ------------------------------------------------------------------- names
  * A teacher's own list of which code is which student, copied from their school Google Sheet and
  * pasted here once. It is kept in BoardCam's own storage on this iPad until it is erased or
@@ -234,182 +298,330 @@ const Names = (() => {
       return '';
     },
     of(c) { return on && map ? map.get(key(c)) || '' : ''; },
-    show() { on = true; clearTimeout(timer); timer = setTimeout(() => { Names.hide(); if (shown) drawHelp(shown, shownMade); }, 60000); },
+    show() { on = true; clearTimeout(timer); timer = setTimeout(() => { Names.hide(); draw(); }, 60000); },
     hide() { on = false; clearTimeout(timer); },
     erase() { map = null; at = 0; saved = false; Names.hide(); localStorage.removeItem('bc.mc.names'); return localStorage.getItem('bc.mc.names') === null; },
   };
 })();
+
+/* ----------------------------------------------------- the class, and the five buttons */
+const cls = () => (st.list || []).find(c => c.id === st.cls) || null;
+// The lesson of the slides that are open, such as G7_L5-1_Deck.pdf. Otherwise the last one this class was on.
+const fromDeck = () => { const m = /^G([67])_L(\d+-\d+)/.exec(B.deckName() || ''); return m && S.captures.length ? { course: m[1] === '7' ? 'accel' : 'math6', lesson: m[2] } : null; };
+function chooseLesson() {
+  const c = cls(), d = fromDeck();
+  if (!c) return '';
+  const has = l => c.lessons.some(x => x.id === l);
+  const running = st.v && st.v.id === c.id && st.v.now && st.v.now.mode !== 'home' && st.v.now.lesson;
+  return st.lesson && has(st.lesson) ? st.lesson : running && has(running) ? running : d && d.course === c.course && has(d.lesson) ? d.lesson : c.lesson && has(c.lesson) ? c.lesson : (c.lessons.find(l => l.cyu) || c.lessons[0]).id;
+}
+const mode = () => (st.want ? st.want.mode : st.v && st.v.now ? st.v.now.mode : 'home');
+const running = () => mode() !== 'home';
+let timer = 0, asking = 0;
+function beat(ms) {
+  clearTimeout(timer);
+  if (!st.on || !App.known || !st.v && !st.open) return;
+  const live = st.v && st.v.now && st.v.now.mode !== 'home';
+  timer = setTimeout(refresh, ms || (st.err ? 5000 : live ? (st.open || TASKS.includes(st.v.now.mode) ? 4000 : 15000) : st.open ? 15000 : 120000));
+}
+function take(v) { if (v.id !== st.cls) return; st.v = v; st.at = Date.now(); st.err = ''; if (v.now && v.now.undo) st.undoAt = Date.now() + v.now.undo.seconds * 1000; else st.undoAt = 0; }
+function trouble(e) {
+  if (e.message === 'login' || e.message === 'not_teacher') { st.login = e.message; st.v = null; st.list = null; if (st.want) st.want = null; } else st.err = e.message;
+}
+async function load() {
+  if (!App.known) { st.login = st.login || 'first'; draw(); return; }
+  st.login = '';
+  try {
+    if (!st.list) {
+      st.list = (await App.ask({ action: 'class_list' })).classes;
+      const d = fromDeck();
+      if (!cls()) { const c = st.list.find(x => x.on && d && x.course === d.course) || st.list.find(x => x.on) || st.list[0]; st.cls = c ? c.id : ''; store.set('class', st.cls); }
+    }
+    draw();
+    await refresh();
+  } catch (e) { trouble(e); draw(); beat(); }
+}
+async function refresh() {
+  if (document.hidden || !App.known) return;
+  if (!st.list) return load();
+  const c = cls();
+  if (!c || !c.on) { st.v = null; draw(); return; }
+  const n = ++asking, lesson = chooseLesson();
+  try {
+    // before class, this also gets today's POD ready for the lesson
+    const v = await App.ask(Object.assign({ action: 'class_live', class_id: c.id }, st.v && st.v.id === c.id && running() ? {} : { lesson }));
+    if (n === asking && !sending) take(v);
+  } catch (e) { trouble(e); }
+  draw(); beat();
+}
+
+/* One press at a time, in order. The same press can be sent twice and counts once, so a reply that
+ * gets lost does no harm. */
+let sending = false;
+const queue = [];
+function send(job) {
+  if (job.mode) { for (let i = queue.length - 1; i >= 0; i--) if (!queue[i].started) queue.splice(i, 1); st.want = { mode: job.mode, since: Date.now(), tries: 0 }; }
+  queue.push(job);
+  draw();
+  if (!sending) pump();
+}
+async function pump() {
+  sending = true;
+  while (queue.length) {
+    const job = queue[0];
+    job.started = true;
+    try {
+      const v = await App.ask(Object.assign({ class_id: st.cls }, job.body));
+      queue.shift();
+      asking++;   // anything asked for before this press is out of date
+      const next = queue.filter(q => q.body.action === 'class_board').pop();
+      if (next && v.now) { v.now.item = next.body.item; v.now.shown = next.body.shown; }   // tapped again since
+      take(v);
+      if (!queue.some(q => q.mode)) st.want = null;
+      if (job.then) job.then(v);
+    } catch (e) {
+      if (e.message === 'down') {
+        st.err = 'down'; if (st.want) st.want.tries++;
+        draw();
+        await new Promise(r => setTimeout(r, 2500));
+        if (queue.length > 1 && queue.slice(1).some(q => q.mode)) queue.shift();   // another button was pressed since
+      } else {
+        queue.length = 0; st.want = null; trouble(e);
+        if (e.message === 'no_check') toast('This lesson has no CYU in the student app.', 3500);
+        else if (!st.login) toast('That did not work. Try again.', 3000);
+        st.err = '';
+      }
+    }
+    draw();
+  }
+  sending = false;
+  draw(); beat();
+}
+const worst = () => { const ps = st.v ? st.v.problems.filter(p => p.n) : []; return ps.length ? ps.reduce((a, b) => (b.pct < a.pct ? b : a)).item : 1; };
+function go(m) {
+  const now = mode();
+  if (!cls() || m === now || (m === 'over' && !(st.v && st.v.now && st.v.now.task))) return;
+  st.who = null;
+  const lesson = chooseLesson(), body = { action: 'class_press', mode: m, lesson, press: uuid() };
+  if (m === 'over') { body.item = worst(); putUp(body.item, false); } else takeDown();
+  send({ mode: m, body, then: v => { if (v.now.mode === 'over') { if (st.up) putUp(v.now.item, v.now.shown); } else takeDown(); } });
+}
+const DO = {
+  hide, shut, go,
+  end() { go('home'); },
+  undo() { st.undoAt = 0; send({ body: { action: 'class_undo', press: uuid() }, then: v => { if (v.now.mode === 'over') putUp(v.now.item, v.now.shown); else takeDown(); } }); },
+  tab(t) { st.tab = t; draw(); }, who(sid) { st.who = sid; draw(); }, unwho() { st.who = null; draw(); },
+  item(k) { board(+k, false); }, answer() { const n = st.v.now; board(n.item, !n.shown); },
+  down() { takeDown(); draw(); }, back() { const n = st.v.now; putUp(n.item, n.shown); },
+  names() { if (!Names.have) namesSheet(); else { Names.on ? Names.hide() : Names.show(); draw(); } }, addNames() { namesSheet(); },
+  erase() { toast(Names.erase() ? 'Names erased from this iPad.' : 'Could not erase the names. Try again.', 2600); namesSheet(); draw(); },
+  useNames() { const box = $('#mcPaste'), text = box.value; box.value = ''; takeNames(text); },
+  points() { points(); }, week(d) { points(d); },
+  out() { App.out(); st.v = st.list = null; st.login = 'first'; shut(); draw(); },
+  again() { st.err = ''; st.list ? refresh() : load(); },
+  async turnOn() { try { await App.ask({ action: 'class_set', class_id: st.cls, on: true }); st.list = null; await load(); } catch (e) { trouble(e); draw(); } },
+};
+function board(item, shown) {
+  const n = st.v.now;
+  n.item = item; n.shown = shown;   // on this screen at once; the students' screens follow
+  putUp(item, shown);
+  for (let i = queue.length - 1; i > 0; i--) if (queue[i].body.action === 'class_board') queue.splice(i, 1);
+  send({ body: { action: 'class_board', item, shown } });
+}
+
+/* ------------------------------------------------------------------ sheets */
+const layer = h => { $('#mcLayer').innerHTML = `<div class="msheet" data-m="shut"><div class="mcard" role="dialog" aria-modal="true">${h}</div></div>`; };
+function shut() { $('#mcLayer').textContent = ''; }
 function namesSheet(msg) {
-  Names.hide(); shown = null;
+  Names.hide();
   const n = Names.have, count = n + (n === 1 ? ' name' : ' names');
   layer(`<h3>${n ? 'Names on this iPad' : 'Names from your sheet'}</h3>
     ${n ? `<p><strong>${count} ${Names.saved ? 'saved on this iPad' : 'in memory'}</strong>, pasted ${new Date(Names.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}. When your sheet changes, copy the Code and Name columns again and paste them here. The new list replaces this one.</p>` : '<p>In your school Google Sheet, select the Code and Name columns and copy them. Then paste them here.</p>'}
     <p>${Names.keeps ? 'You paste once. The names are saved on this iPad, in BoardCam only, until you erase them. They are never sent anywhere. New class does not erase them. Keep a passcode on this iPad.' : 'In a browser tab the names are not saved, so they are gone when you close it. In the BoardCam app you paste them once.'}</p>
-    ${shownMade ? '<p class="samp">You were looking at a made-up class, so try it with the made-up sheet first.</p>' : ''}${msg ? `<p class="samp" role="alert">${esc(msg)}</p>` : ''}
+    ${msg ? `<p class="samp" role="alert">${esc(msg)}</p>` : ''}
     <textarea id="mcPaste" rows="${n ? 3 : 6}" placeholder="Paste here" aria-label="Codes and names" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
-    <div class="mtwo"><button class="btn primary" data-m="useNames">Use these names</button>${n ? '<button class="btn" data-m="erase">Erase names</button>' : ''}<button class="btn" data-m="help">Back</button></div>`);
+    <div class="mtwo"><button class="btn primary" data-m="useNames">Use these names</button>${n ? '<button class="btn" data-m="erase">Erase names</button>' : ''}<button class="btn" data-m="shut">Close</button></div>`);
 }
-const CLOSE = '<div class="mtwo"><button class="btn" data-m="shut">Close</button></div>';
-const mirror = () => (Names.on ? '<strong>Names are showing.</strong> ' : '') + (B.isNative ? 'The board never gets this list. If you turn on plain screen mirroring, the class would see it.' : 'If you are mirroring your iPad screen, the class can see this list.');
-function drawHelp(r, made) {
-  shown = r; shownMade = made;
-  const ids = a => `<div class="mids">${a.map(i => `<b>${esc(Names.of(i) || i)}</b>`).join('')}</div>`, o = own();
-  const many = !made && Help.list && Help.list.length > 1, had = !made && r.had && r.had.length > 1;
-  layer(`<h3>Who needs help</h3><p>From the ${esc(r.lesson)} ${esc(r.title)} check. ${r.finished} of ${r.students.length} finished.${made ? ' <span class="samp">Made-up class, to show how it works.</span>' : ''}</p><p>${mirror()}</p>
-    <div class="mtwo">${Names.have ? `<button class="btn" data-m="names">${Names.on ? 'Hide names' : 'Show names for a minute'}</button><button class="btn" data-m="addNames">${Names.saved ? 'Names on this iPad' : 'Change names'}</button>` : '<button class="btn" data-m="addNames">Add names from your sheet</button>'}</div>
-    ${many ? `<select id="mcPick" aria-label="Class">${Help.list.map(c => `<option value="${esc(c.id)}"${c.id === r.cls ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>` : ''}
-    ${had ? `<div class="mseg">${r.had.map(l => `<button data-m="hl:${esc(l)}" class="${l === r.lesson ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>` : ''}
-    ${r.groups.filter(g => g.ids.length).map(g => `<div class="mgrp"><h4>${esc(g.what)}<span>${esc(g.book)} book row</span></h4>${ids(g.ids)}${g.key === 'with_you' && r.focus ? `<p>Most missed: problem ${r.focus.item}, ${esc(r.focus.name)}</p>` : ''}</div>`).join('')}
-    ${r.waiting.length ? `<div class="mgrp"><h4>Not finished</h4>${ids(r.waiting)}</div>` : ''}
-    ${r.common.map((m, i) => m.example ? `<div class="mgrp"><h4>Shared mistake<span>${m.count} students</span></h4><p>${esc(Help.plain(m.example.prompt))}</p><p>They wrote <strong>${esc(Help.plain(m.example.wrong))}</strong>. It should be <strong>${esc(Help.plain(m.example.right))}</strong>.</p>${ids(m.ids)}
-      <button class="btn ${o && o.meta.mc === 'help:' + r.lesson + ':' + i ? 'on' : ''}" data-m="hb:${i}">${o && o.meta.mc === 'help:' + r.lesson + ':' + i ? 'On the board. Take it down' : 'Put this mistake on the board'}</button></div>` : '').join('')}
-    <p>The board gets the problem and the mistake, with no names or codes.</p>
-    <div class="mtwo"><button class="btn" data-m="shut">Hide this list</button>${made ? '' : '<button class="btn" data-m="out">Sign out</button>'}</div>`);
+function takeNames(text) {
+  const bad = Names.read(text);
+  if (bad) { namesSheet(bad); return; }
+  try { navigator.clipboard.writeText('').catch(() => {}); } catch (_) {}   // do not leave the list on the clipboard
+  toast(Names.have + (Names.have === 1 ? ' name' : ' names') + (Names.saved ? ' saved on this iPad.' : Names.keeps ? ' ready, but this iPad could not save them.' : ' ready.') + ' They stay hidden until you tap.', 3500);
+  shut(); draw();
 }
-async function helpBoard(i) {
-  Names.hide();   // no names on screen while something goes to the board
-  const r = shown, e = r.common[i].example;
-  await putUp('help:' + r.lesson + ':' + i, 'A mistake to fix', 'Fix the mistake', Help.COURSE, Help.plain(e.prompt) + '\nSomeone wrote: ' + Help.plain(e.wrong) + '\nWhat would you tell them?', '#7b3fa0');
-  if (shown) drawHelp(r, shownMade);
-  draw();
+// The week's POD points, to enter by hand.
+async function points(day) {
+  layer('<h3>POD points</h3><p>Getting the week…</p>');
+  let r;
+  try { r = await App.ask(Object.assign({ action: 'class_scores', class_id: st.cls }, day ? { day } : {})); } catch (e) { layer(`<h3>POD points</h3><p>Could not reach the practice app. Check the Wi-Fi and try again.</p><div class="mtwo"><button class="btn" data-m="shut">Close</button></div>`); return; }
+  const at = d => new Date(d + 'T12:00:00Z'), say = (d, o) => at(d).toLocaleDateString('en-US', Object.assign({ timeZone: 'UTC' }, o)), move = (d, n) => new Date(+at(d) + n * 86400000).toISOString().slice(0, 10);
+  layer(`<h3>POD points, week of ${say(r.from, { month: 'long', day: 'numeric' })}</h3><div class="mtwo"><button class="btn" data-m="week:${move(r.from, -7)}">‹ Week before</button>${move(r.from, 7) <= r.now ? `<button class="btn" data-m="week:${move(r.from, 7)}">Next week ›</button>` : ''}<button class="btn" data-m="shut">Close</button></div>
+    ${r.days.length ? `<table class="pts"><tr><th>Code</th>${r.days.map(d => `<th>${say(d.day, { weekday: 'short' })}</th>`).join('')}<th>Week</th></tr>${r.students.map(s => `<tr><th>${esc(who(s.sid))}</th>${r.days.map(d => { const k = s.days.find(q => q.day === d.day); return `<td>${k && k.had ? k.right : '<small>not here</small>'}</td>`; }).join('')}<td><b>${s.of ? s.right + ' of ' + s.of : 'none'}</b></td></tr>`).join('')}</table><p>One point for each problem right on the first answer. A blank earns nothing.</p>` : '<p>No POD was given this week.</p>'}`);
 }
 
 /* ------------------------------------------------------------------ drawing */
-const layer = h => { $('#mcLayer').innerHTML = `<div class="msheet" data-m="shut"><div class="mcard" role="dialog" aria-modal="true">${h}</div></div>`; };
-const shut = () => { Names.hide(); $('#mcLayer').textContent = ''; shown = null; shownMade = false; };
-const seg = (name, label, list, cur) => `<div class="mseg" role="group" aria-label="${label}">${list.map(([v, t, x]) => `<button data-m="${name}:${v}" class="${String(v) === String(cur) ? 'on' : ''} ${x || ''}" aria-pressed="${String(v) === String(cur)}">${t}</button>`).join('')}</div>`;
-let cards = [], shown = null, shownMade = false;   // shown: the help list on screen now; shownMade: it is the made-up class
-function card(cls, i) {
-  const x = cards[i] = dayOf(cls, st.day + 1), date = plus(st.week, st.day);
-  if (!x) return `<article class="mcls"><h2>${cls}</h2><p style="margin:0;color:#a8a8a8">${st.busy ? 'Looking at your planner…' : 'Nothing planned for this day.'}</p></article>`;
-  const open = isOpen(x), caps = open ? deckCaps() : [], cur = open ? lastSlide() : null, n = caps.indexOf(cur);
-  const ph = open ? [...new Set(caps.map(c => c.meta && c.meta.ph).filter(p => PH[p]))] : x.plain && x.item ? ['launch', 'boards', 'notes', 'check'] : [];
-  const o = own(), up = k => o && o.meta.mc === 'link:' + x.date + ':' + cls + ':' + k;
-  const sub = open && n >= 0 ? 'On slide ' + (n + 1) + ' of ' + caps.length + (cur.meta && cur.meta.title ? ': ' + cur.meta.title : '') : x.sub;
-  return `<article class="mcls"><h2>${cls}</h2>
-    <div class="mles"><button class="mpic" data-m="open:${i}" ${x.item ? '' : 'disabled'} aria-label="Open the slides">${open && cur ? `<img src="${esc(cur.thumb)}" alt="">` : `<div class="mcov"><b>${say(date, { weekday: 'long' })}</b><i>${say(date, { month: 'long', day: 'numeric' })}</i><span>${esc(x.title)}</span>${window.PIY ? window.PIY.svg(+date.slice(5, 7)) : ''}</div>`}</button>
-      <div><h3>${esc(x.title)}</h3><p>${esc(sub)}</p><div class="mtwo"><button class="btn primary" data-m="open:${i}" ${x.item ? '' : 'disabled'}>${open ? (n >= 0 ? 'Back to slide ' + (n + 1) : 'Back to slides') : x.item && x.item.id === 'none' ? 'Open the day' : 'Open slides'}</button>${x.id ? `<button class="btn" data-m="notes:${i}">Teacher notes</button>` : ''}</div>${x.item ? '' : '<p style="margin:8px 0 0">Opens once it is that week.</p>'}</div></div>
-    ${ph.length ? `<div class="mjump" role="group" aria-label="Open the slides at">${ph.map(p => `<button data-m="ph:${i}:${p}" style="background:${PH[p][1]}">${PH[p][0]}</button>`).join('')}</div>` : ''}
-    ${x.links.length ? `<h4>For students</h4><div class="mlk">${x.links.map((l, k) => `<div><span class="n">${esc(l.name === 'Jeopardy' ? 'Jeopardy game' : /^level /.test(l.name) ? 'Math World ' + l.name : l.name)}<small>${l.kind === 'class' ? 'You run this one' : KIND[l.kind]}</small></span><button class="plain" data-m="web:${i}:${k}">Open</button>${l.kind === 'class' ? '' : `<button data-m="link:${i}:${k}" class="${up(k) ? 'on' : ''}" aria-pressed="${!!up(k)}">${up(k) ? 'On the board' : 'Show on board'}</button>`}</div>`).join('')}</div>` : ''}
-    ${cls === Help.COURSE ? `<button class="mhelp" data-m="help">${PEOPLE}<span><strong>Who needs help</strong><small>From the last practice check, by student code</small></span><em>Tap to show</em></button>` : ''}</article>`;
+const who = sid => Names.of(sid) || sid;
+const MARK = { got: '✓', nearly: '2', notyet: '✗' };
+const marks = s => `<span class="mk">${s.rows.map((r, k) => `<i class="${r && r.level || ''}">${r && r.level ? (r.level === 'nearly' && r.guess && r.first ? '?' : MARK[r.level]) : k + 1}</i>`).join('')}</span>`;
+const by = sid => st.v.students.find(s => s.sid === sid);
+const chip = (sid, small) => `<button class="chip" data-m="who:${esc(sid)}">${esc(who(sid))}${small ? `<small>${small}</small>` : ''}</button>`;
+const seconds = () => { const n = st.v.now; return n.seconds + (n.mode === n.task && n.open ? (Date.now() - st.at) / 1000 : 0); };
+const undoLive = () => !st.want && st.undoAt > Date.now() && st.v && st.v.now.undo && st.v.now.undo.text;
+function five() {
+  const v = st.v, m = mode(), n = v && v.now, c = cls(), lesson = chooseLesson(), hasCyu = c && (c.lessons.find(l => l.id === lesson) || {}).cyu;
+  return `<div class="five">${Object.entries(MODES).map(([k, b]) => {
+    const on = m === k, off = !n || (k === 'over' && !n.task) || (k === 'cyu' && !hasCyu), closed = v && v.closed[k] && n.mode !== 'home';
+    const sub = off && k === 'cyu' && n ? 'None for this lesson' : on ? (st.want ? 'Sending…' : TASKS.includes(k) ? 'Open now' : b.sub) : closed ? 'Closed. Tap to reopen' : k === 'over' && n && n.task ? LABEL[n.task] + ' results on the board' : b.sub;
+    return `<button data-m="go:${k}" class="${on ? 'on' : ''}" aria-pressed="${on}" style="--c:${b.dark};--t:${b.light}"${off ? ' disabled' : ''}><span>${b.icon}${on && !st.want ? `<em${TASKS.includes(k) ? ' id="mcTime"' : ''}>${TASKS.includes(k) ? mmss(seconds()) : 'On now'}</em>` : ''}</span><b>${b.name}</b><small>${sub}</small></button>`;
+  }).join('')}</div>`;
 }
+function nowRow() {
+  const v = st.v, n = v.now, t = n.task, away = v.away, here = v.here.length;
+  const line = st.want && st.want.tries ? `<div class="undo warn" role="status">No internet. Their screens haven't changed yet, and I'm still trying.</div>`
+    : undoLive() ? `<div class="undo" role="status">${esc(v.now.undo.text)}<button data-m="undo">Undo</button></div>`
+    : st.err ? `<div class="undo warn" role="status">No internet, so this may be behind.</div>` : '';
+  const notHere = away.length ? `Not signed in: <b>${away.length > 5 ? away.length + ' students' : away.map(a => esc(who(a))).join(', ')}</b>` : 'Everyone is signed in.';
+  if (!t || n.mode === 'home') return `<div class="now"><div class="n"><b>${here}</b> signed in</div><div class="bar" aria-hidden="true">${'<i class="d"></i>'.repeat(here)}${'<i></i>'.repeat(away.length)}</div>${line || `<div class="miss">${notHere}</div>`}</div>`;
+  const group = v.students.filter(s => s.here), none = group.filter(s => !s.rows.some(Boolean)), some = group.length - v.finished - none.length;
+  const say = !n.open ? `${LABEL[t]} is closed.` : n.mode === 'eyes' ? `${LABEL[t]} is paused.` : none.length ? `No answers yet: <b>${none.length > 4 ? none.length + ' students' : none.map(s => esc(who(s.sid))).join(', ')}</b>` : 'Everyone has started.';
+  return `<div class="now"><div class="n"><b>${v.finished}</b> of ${group.length} finished${n.mode === t ? '' : ` the ${LABEL[t]}`}</div><div class="bar" aria-hidden="true">${'<i class="d"></i>'.repeat(v.finished)}${'<i class="w"></i>'.repeat(Math.max(0, some))}${'<i></i>'.repeat(none.length)}</div>${line || `<div class="miss">${say}<br>${notHere}</div>`}</div>`;
+}
+function live() {
+  const v = st.v, h = v.help;
+  const inner = st.tab === 'all'
+    ? `<div class="every">${v.students.map(s => (s.here ? `<button class="chip" data-m="who:${esc(s.sid)}">${esc(who(s.sid))}${marks(s)}</button>` : `<span class="chip off">${esc(who(s.sid))}<small>not here</small></span>`)).join('')}</div>`
+    : h.length ? `<div class="hlp">${h.map(x => `<button class="hc${x.hot ? ' hot' : ''}" data-m="who:${esc(x.sid)}"><b>${esc(who(x.sid))}${marks(by(x.sid))}</b><span class="w">${esc(x.why)}</span></button>`).join('')}</div>` : '<p class="quiet">Nobody is stuck. Students show up here when they stop for two minutes, or miss two problems.</p>';
+  return `<div class="low two"><div class="box"><h4><span class="seg"><button data-m="tab:help" class="${st.tab === 'help' ? 'on' : ''}" aria-pressed="${st.tab === 'help'}">Needs help${h.length ? ` (${h.length})` : ''}</button><button data-m="tab:all" class="${st.tab === 'all' ? 'on' : ''}" aria-pressed="${st.tab === 'all'}">Everyone</button></span><span>Tap a student</span></h4><div class="scr">${inner}</div></div>
+    <div class="box"><h4>Each problem</h4><div class="scr prs">${v.problems.map(p => `<div class="pr"><span>${p.item}. ${esc(p.name)}</span><b>${p.n ? p.pct + '%' : ''}</b><span class="tr${p.pct < 60 ? ' lo' : ''}"><i style="width:${p.pct || 0}%"></i></span>${p.common && p.common.n > 1 ? `<small>${p.common.n} ${v.now.task === 'cyu' ? 'made the same mistake, like' : 'wrote'} ${html(p.common.text)}</small>` : ''}</div>`).join('')}</div><p class="quiet foot">Percent right on the first try, so far</p></div></div>`;
+}
+function over() {
+  const v = st.v, n = v.now, up = !!own() && B.current() === own();
+  return `<div class="low over"><div class="ov">${v.problems.map(p => { const on = up && n.item === p.item; return `<button class="oc${on ? ' on' : ''}" data-m="item:${p.item}"><span>${p.item}. ${esc(p.name)}</span><b>${p.n ? p.pct + '%' : 'None'}</b><div class="c">${shared(p) ? `Common wrong answer<strong>${html(shared(p))}</strong>` : p.n ? (p.pct === 100 ? 'Nobody missed it' : 'No shared mistake') : 'Nobody answered it'}</div><em>${on ? 'On the board' : p.n && p.pct >= 90 ? 'You could skip this' : 'Tap to show'}</em></button>`; }).join('')}</div>
+    <div class="acts"><button class="act go" data-m="answer"${up ? '' : ' disabled'}>${n.shown ? 'Hide the answer' : 'Show the answer'}</button>${up ? '<button class="act" data-m="down">Put my slide back up</button>' : '<button class="act" data-m="back">Put the results back up</button>'}</div></div>`;
+}
+function three() {
+  const v = st.v, g = v.groups, t = LABEL[v.now.task], fix = v.problems.map(p => [p, g.fix.filter(x => x.item === p.item)]).filter(([, l]) => l.length).sort((a, b) => b[1].length - a[1].length);
+  return `<div class="low three"><div class="box"><h4>Start with you<span>${g.you.length}</span></h4><div class="scr"><div class="chips${g.you.length > 7 ? '' : ' wide'}">${g.you.map(x => chip(x.sid, g.you.length > 7 ? (x.done < v.total ? 'did ' + x.done : '') : esc(x.why))).join('') || '<p class="quiet">Nobody</p>'}</div></div></div>
+    <div class="box"><h4>One thing to fix<span>${g.fix.length}</span></h4><div class="scr">${fix.map(([p, l]) => `<p class="grpn">${p.item}. ${esc(p.name)}</p><div class="chips">${l.map(x => chip(x.sid)).join('')}</div>`).join('') || '<p class="quiet">Nobody</p>'}</div></div>
+    <div class="box"><h4>Ready to go further<span>${g.further.length}</span></h4><div class="scr"><div class="chips">${g.further.map(x => chip(x.sid)).join('') || '<p class="quiet">Nobody yet</p>'}</div></div><p class="quiet foot">From the ${t}. Tap a student to see their answers.</p></div></div>`;
+}
+function before() {
+  const v = st.v, c = cls(), lesson = chooseLesson();
+  const topics = [...new Set(c.lessons.map(l => l.id.split('-')[0]))];
+  return `<div class="low two"><div class="box"><h4>${v.now.mode === 'home' && v.now.task && v.today && v.today.opened ? 'Class is over' : "Class hasn't started"}<span>${v.here.length} signed in</span></h4><div class="scr"><div class="chips">${v.students.map(s => (s.here ? `<span class="chip">${esc(who(s.sid))}</span>` : `<span class="chip off">${esc(who(s.sid))}</span>`)).join('')}</div></div>
+      <p class="quiet foot">Tap POD when your warm-up is done. If you want their screens quiet during the warm-up, tap Eyes up first.</p></div>
+    <div class="box"><h4><label for="mcLesson">Lesson</label><select id="mcLesson">${topics.map(t => `<optgroup label="Topic ${t}">${c.lessons.filter(l => l.id.split('-')[0] === t).map(l => `<option value="${l.id}"${l.id === lesson ? ' selected' : ''}>${l.id} ${esc(l.title)}</option>`).join('')}</optgroup>`).join('')}</select></h4>
+      <div class="scr today">${v.today && (v.today.lesson === lesson || v.today.opened) ? `<p class="grpn">${v.today.opened ? "Today's POD, already given" : "Today's POD"}</p>${v.today.items.map(i => `<div class="it"><strong>${i.item}. ${esc(i.name)}</strong><span class="l">${html(i.prompt)}</span><span class="l">Answer <b>${html(i.answer)}</b></span></div>`).join('')}` : '<p class="quiet">Getting the POD ready…</p>'}</div></div></div>`;
+}
+function side() {
+  const s = st.who && st.v && by(st.who), v = st.v;
+  if (!s || !v.now.task) return '';
+  const t = v.now.task, m = v.now.mode;
+  const where = m === 'home' ? '' : m === 'eyes' || m === 'over' ? 'Paused.' : m === 'practice' || s.done >= v.total ? `In practice now, ${s.practiced} done.` : `Working on ${LABEL[t]} problem ${s.done + 1}.`;
+  return `<button class="veil" data-m="unwho" aria-label="Close"></button><div class="side" role="dialog" aria-label="${esc(s.sid)}"><header><b>${esc(who(s.sid))}</b><button data-m="unwho">Done</button></header><p>${s.done < v.total && !v.now.open ? `Didn't finish the ${LABEL[t]}. ` : ''}${where}</p><div class="scr">${v.problems.map((p, k) => {
+    const r = s.rows[k], l = r && r.level;
+    return `<div class="it"><strong><span class="mk"><i class="${l || ''}">${MARK[l] || k + 1}</i></span> ${esc(p.name)}</strong>${r && r.wrote ? `<span class="l">Wrote <b>${html(r.wrote)}</b>${r.then ? `, then <b>${html(r.then)}</b>` : ''}${r.guess ? ' <small>said it was a guess</small>' : ''}</span>${r.first ? '' : `<span class="l">Answer <b>${html(r.answer)}</b></span>`}` : '<span class="l">Not answered</span>'}</div>`;
+  }).join('')}</div></div>`;
+}
+function signIn() {
+  return `<div class="low"><div class="box in"><h4>Sign in to run your students' screens</h4><p class="quiet">Use your practice app teacher login. BoardCam does not keep the password.</p>${st.login === 'login' ? '<p class="quiet samp">That email and password did not work, or the sign-in ran out.</p>' : st.login === 'not_teacher' ? '<p class="quiet samp">That login is not set up as a teacher yet.</p>' : st.login === 'down' ? '<p class="quiet samp">Could not reach the practice app. Check the Wi-Fi and try again.</p>' : ''}
+    <form id="mcLogin"><input id="mcMail" type="email" autocomplete="username" placeholder="Email" aria-label="Email"><input id="mcPass" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password"><button class="btn primary">Sign in</button></form></div></div>`;
+}
+function lower() {
+  const c = cls(), v = st.v;
+  if (st.login) return signIn();
+  if (!st.list || (c && c.on && !v)) return `<div class="low"><div class="box"><h4>${st.err ? 'Could not reach the practice app' : 'Getting your class…'}</h4>${st.err ? '<p class="quiet">Your slides still work. Check the Wi-Fi, and I\'ll keep trying.</p><div class="mtwo"><button class="btn" data-m="again">Try now</button></div>' : ''}</div></div>`;
+  if (!c) return '<div class="low"><div class="box"><h4>No class yet</h4><p class="quiet">Make a class on the teacher page of the practice app, then come back.</p></div></div>';
+  if (!c.on) return `<div class="low"><div class="box"><h4>Class mode is off for ${esc(c.label)}</h4><p class="quiet">When it is on, every student in this class follows the five buttons here. Until then, students use the app on their own.</p><div class="mtwo"><button class="btn primary" data-m="turnOn">Turn on class mode</button></div></div></div>`;
+  const n = v.now, m = n.mode;
+  if (m === 'home') return nowRow() + before();
+  if (!n.task) return nowRow() + '<div class="low"><div class="box"><h4>Screens are paused</h4><p class="quiet">Tap POD when you\'re ready for them to start.</p></div></div>';
+  return nowRow() + (m === 'over' ? over() : m === n.task || (m === 'eyes' && n.open) ? live() : three());
+}
+const mission = $('#mission');
+let held = 0, lastHtml = '';
 function draw() {
+  badge();
   if (!st.open) return;
-  const list = st.view === 'both' ? CLASSES : [st.view], keep = $('#mcCols') ? $('#mcCols').scrollTop : 0;
-  const now = thisWeek(), tb = document.querySelector('#toolbar'), svg = a => tb.querySelector(a + ' svg').outerHTML;
-  const cur = B.current(), o = own();
-  const empty = !st.sample && !st.busy && !CLASSES.some(c => DAYS.some((_, d) => dayOf(c, d + 1)));
-  const warn = !st.sample && st.week === now && (Week.saved() || {}).warn;
-  let note = '';
-  if (st.sample) note = `<div class="mnote samp"><span>Sample week. The Math 6 days are from your January 4 lesson plan, and the Accelerated days are a guess.</span><button data-m="real">Back to my planner</button></div>`;
-  else if (!Week.link()) note = `<div class="mnote"><span>Paste your courier link once to see your planner here. It is the same one This week uses.</span><button data-m="askLink">Paste the link</button><button data-m="sample">Show a sample week</button></div>`;
-  else if (st.err) note = `<div class="mnote"><span>Could not reach your planner. ${st.plan ? 'This is the plan from ' + new Date(st.plan.at).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : 'Check the Wi-Fi and try again.'}</span><button data-m="again">Try again</button></div>`;
-  else if (empty) note = `<div class="mnote"><span>Nothing is planned for this week yet.</span><button data-m="sample">Show a sample week</button></div>`;
-  else if (warn) note = `<div class="mnote"><span>${esc(warn)}</span></div>`;
-  $('#mission').innerHTML = `<div class="mbar"><button class="tb primary" data-m="act:camera">${svg('[data-act="camera"]')}Camera</button><button class="tb" data-m="act:openPdf">${svg('[data-act="openPdf"]')}Slides</button><button class="tb" data-m="act:thisWeek">${svg('[data-act="thisWeek"]')}This week</button><span class="sep"></span><button class="tb on" data-m="hide">${svg('#mcBtn')}Mission Control</button><span class="spacer"></span><button class="tb" data-m="menu:menuTimer">${svg('[data-menu="menuTimer"]')}Timer</button><button class="tb" data-m="menu:menuMore">${svg('[data-menu="menuMore"]')}More</button></div>
-    <div class="mhead"><h1>${say(plus(st.week, st.day), { weekday: 'long', month: 'long', day: 'numeric' })}</h1>
-      <div class="mseg" role="group" aria-label="Week and day"><button data-m="week:-1" aria-label="Week before">‹</button>${DAYS.map((t, d) => `<button data-m="day:${d}" class="${d === st.day ? 'on' : ''} ${plus(st.week, d) === today() ? 'now' : ''}" aria-pressed="${d === st.day}">${t}</button>`).join('')}<button data-m="week:1" aria-label="Week after">›</button></div>
-      ${seg('view', 'Classes shown', [['both', 'Both'], ...CLASSES.map(c => [c, c])], st.view)}</div>${note}
-    <div id="mcCols" class="${list.length === 1 ? 'one' : ''}">${list.map(card).join('')}</div>
-    <div id="mcOn"><button class="mpic" data-m="hide" aria-label="Go to the page on the board">${cur ? `<img src="${esc(cur.thumb)}" alt="">` : ''}</button><div class="n"><small>On the board now${B.isNative ? '' : ', with the BoardCam app'}</small>${cur ? esc((cur.meta && cur.meta.title) || (cur.kind === 'photo' ? 'A photo' : cur.kind === 'blank' ? 'A blank page' : 'Slide ' + (cur.page || ''))) : 'Nothing yet. The class sees a blank screen.'}</div><div id="mcClock"></div>${o && cur === o ? `<button class="btn" data-m="down">${lastSlide() ? 'Back to the slide' : 'Take it down'}</button>` : cur ? '<button class="btn" data-m="hide">Go to it</button>' : ''}</div>`;
-  $('#mcCols').scrollTop = keep;
-  clock();
+  if (held) return;   // a press is under way: don't swap the button out from under it
+  const picking = document.activeElement;   // a list that is open would close if it were drawn again
+  if (picking && picking.tagName === 'SELECT' && mission.contains(picking) && Date.now() - st.picking < 20000) return;
+  if (st.login && $('#mcLogin') && lastHtml === 'login:' + st.login) return;   // keep what is being typed
+  const c = cls(), cur = B.current(), on = !st.login && st.list, name = cur ? (cur.meta && cur.meta.title) || (cur.kind === 'photo' ? 'a photo' : cur.kind === 'blank' ? 'a blank page' : 'slide ' + (cur.page || '')) : 'nothing yet';
+  const m = st.v && st.v.now ? mode() : 'home';
+  const h = `<div class="mcs"><div class="mtop"><button class="back" data-m="hide">${cur ? `<img src="${esc(cur.thumb)}" alt="">` : ''}‹ Back to the slide</button>
+      <h3>${on && c ? `${st.list.filter(x => x.on).length > 1 ? `<select id="mcClass" aria-label="Class">${st.list.filter(x => x.on).map(x => `<option value="${esc(x.id)}"${x.id === c.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>` : esc(c.label)}${st.v ? ', Lesson ' + esc(m === 'home' ? chooseLesson() : st.v.now.lesson || chooseLesson()) : ''}` : 'Mission Control'}<small>On the board: ${esc(name)}. ${Names.on ? '<b class="samp">Names are showing.</b> ' : ''}${B.isNative ? "The class can't see this screen." : 'If you mirror your iPad, the class sees this screen.'}</small></h3>
+      ${st.v ? `<button class="end" data-m="names">${Names.on ? 'Hide names' : 'Names'}</button>${m === 'home' ? '<button class="end" data-m="points">POD points</button><button class="end" data-m="out">Sign out</button>' : '<button class="end" data-m="end">End class</button>'}` : ''}</div>
+    ${on && c && c.on ? five() : ''}${lower()}</div>${side()}`;
+  if (h !== lastHtml) {
+    const keep = [...document.querySelectorAll('#mission .scr')].map(e => e.scrollTop);
+    $('#mission').innerHTML = h;
+    document.querySelectorAll('#mission .scr').forEach((e, i) => { if (keep[i]) e.scrollTop = keep[i]; });
+  }
+  lastHtml = st.login ? 'login:' + st.login : h;
 }
-function clock() { const c = $('#mcClock'), t = $('#timer'); if (c && st.open) c.textContent = t.hidden ? '' : t.textContent; }
-setInterval(clock, 500);
+// On the slides, the button says how the class is doing.
+function badge() {
+  const v = st.v, b = $('#mcCount'), m = v && v.now ? mode() : 'home';
+  b.hidden = !st.on || m === 'home';
+  if (!b.hidden) b.textContent = st.want && st.want.tries ? 'No internet' : TASKS.includes(m) ? `${LABEL[m]} ${st.want ? '' : v.finished + ' of ' + v.here.length}` : MODES[m].name;
+}
+setInterval(() => {
+  const t = $('#mcTime'); if (t && st.v) t.textContent = mmss(seconds());
+  if (st.undoAt && st.undoAt < Date.now()) { st.undoAt = 0; draw(); }
+}, 500);
 
-function show() {
-  if (!st.on) return;
-  st.open = true; $('#mission').hidden = false;
-  const now = thisWeek();
-  if (!st.sample && !store.keepWeek) { const w = (new Date().getDay() + 6) % 7; st.week = now; st.day = w < 5 ? w : 0; }
-  store.keepWeek = true;
-  load();
-}
-function hide() { st.open = false; $('#mission').hidden = true; $('#mission').textContent = ''; shut(); }
+function show() { if (!st.on) return; st.open = true; $('#mission').hidden = false; lastHtml = ''; draw(); st.list ? refresh() : load(); }
+function hide() { st.open = false; st.who = null; Names.hide(); $('#mission').hidden = true; $('#mission').textContent = ''; lastHtml = ''; shut(); beat(); }
 function setOn(on) {
   st.on = on; store.set('on', on);
   document.body.classList.toggle('mc-on', on);
   $('#mcBtn').hidden = !on;
   $('#mcLabel').textContent = 'Mission Control: ' + (on ? 'on' : 'off');
   $('#mcSwitch').classList.toggle('on', on);
+  badge();
 }
-/* A student page, inside BoardCam. The review and Jeopardy pages share BoardCam's web address, so
- * they open in a sandbox with an address of its own: no page opened here can read BoardCam's
- * storage or screen. A sandboxed page cannot save its place, so Done only puts it away, and
- * opening the same one again brings it back as it was. */
-function web(l) {
-  const box = $('#mcPage'), mine = new URL(l.url).origin === location.origin || /\.github\.io$/.test(new URL(l.url).hostname);
-  if (box.dataset.url !== l.url) {
-    box.innerHTML = `<div id="mcWeb"><header><span>${esc(l.name)}</span>${B.isNative ? '' : `<a href="${esc(l.url)}" target="_blank" rel="noopener">Open in Safari</a>`}<button class="btn" data-m="webDone">Done</button></header><iframe src="${esc(l.url)}" title="${esc(l.name)}" ${mine ? 'sandbox="allow-scripts allow-forms allow-modals allow-popups"' : ''} allow="fullscreen; autoplay"></iframe></div>`;
-    box.dataset.url = l.url;
-  }
-  box.hidden = false;
-}
-function webDone() {
-  const box = $('#mcPage');
-  box.hidden = true;
-  if (!box.querySelector('iframe[sandbox]')) { box.textContent = ''; box.dataset.url = ''; }   // a game's sound must not play on
-}
-const DO = {
-  hide, shut, webDone,
-  act(a) { if (a === 'openPdf') hide(); if (a === 'camera') hide(); B.doAct(a); },
-  menu(id, _, b) { B.openMenu(id, b); },
-  day(d) { st.day = +d; draw(); },
-  week(n) { st.sample = false; st.week = plus(st.week, 7 * n); load(); },
-  view(v) { st.view = v; store.set('view', v); draw(); },
-  sample() { st.sample = true; st.week = SAMPLE.week; st.day = 0; if (Week.link() && !Object.keys(lessons()).length) load(); else draw(); },
-  real() { st.sample = false; st.week = thisWeek(); load(); },
-  again: load, askLink() { Week.askLink(); },
-  open(i) { openLesson(cards[i]); }, notes(i) { openLesson(cards[i], 'teacher'); }, ph(i, p) { openLesson(cards[i], p); },
-  web(i, k) { web(cards[i].links[k]); },
-  async link(i, k) { const x = cards[i], l = x.links[k]; await putUp('link:' + x.date + ':' + x.cls + ':' + k, l.name + ' link', KIND[l.kind], x.cls, l.name + '\n1.  Open your Today bookmark.\n2.  Tap ' + KIND[l.kind] + '.', '#0f7b6c'); draw(); },
-  down() { takeDown(); draw(); },
-  help() { shownMade ? drawHelp(Help.SAMPLE, true) : helpSheet(); }, madeUp() { drawHelp(Help.SAMPLE, true); }, hl(l) { helpSheet(null, l); }, hb: helpBoard,
-  addNames() { namesSheet(); }, erase() { toast(Names.erase() ? 'Names erased from this iPad.' : 'Could not erase the names. Try again.', 2600); namesSheet(); },
-  names() { Names.on ? Names.hide() : Names.show(); drawHelp(shown, shownMade); },
-  useNames() { const box = $('#mcPaste'), text = box.value; box.value = ''; takeNames(text); },
-  out() { Help.out(); shut(); },
-};
-function takeNames(text) {
-  const bad = Names.read(text);
-  if (bad) { namesSheet(bad); return; }
-  try { navigator.clipboard.writeText('').catch(() => {}); } catch (_) {}   // do not leave the list on the clipboard
-  toast(Names.have + (Names.have === 1 ? ' name' : ' names') + (Names.saved ? ' saved on this iPad.' : Names.keeps ? ' ready, but this iPad could not save them.' : ' ready.') + ' They stay hidden until you tap.', 3500);
-  DO.help();
-}
+
+/* ------------------------------------------------------------------ presses */
+// A finger can be down for a moment before the click comes. The screen holds still until then.
+mission.addEventListener('pointerdown', () => { clearTimeout(held); held = setTimeout(() => { held = 0; draw(); }, 1500); }, true);
+for (const e of ['pointerup', 'pointercancel']) mission.addEventListener(e, () => { if (held) { clearTimeout(held); held = setTimeout(() => { held = 0; draw(); }, 400); } }, true);
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-m]');
+  if (!b || b.disabled || (b.classList.contains('msheet') && e.target !== b)) return;
+  clearTimeout(held); held = 0; st.picking = 0;
+  const i = b.dataset.m.indexOf(':');
+  DO[i < 0 ? b.dataset.m : b.dataset.m.slice(0, i)](i < 0 ? undefined : b.dataset.m.slice(i + 1));
+});
+mission.addEventListener('focusin', e => { if (e.target.tagName === 'SELECT') st.picking = Date.now(); });
+mission.addEventListener('change', e => {
+  e.target.blur();
+  if (e.target.id === 'mcLesson') { st.lesson = e.target.value; draw(); refresh(); }
+  if (e.target.id === 'mcClass') { st.cls = e.target.value; store.set('class', st.cls); st.lesson = ''; st.v = null; st.who = null; draw(); refresh(); }
+});
+mission.addEventListener('submit', async e => {
+  e.preventDefault();
+  const mail = $('#mcMail').value.trim(), password = $('#mcPass').value;
+  $('#mcPass').value = '';
+  try { await App.auth('password', { email: mail, password }); st.login = ''; st.list = null; load(); } catch (x) { st.login = x.message; lastHtml = ''; draw(); }
+});
 // a paste is read straight from the clipboard, so the names never show in the box
 $('#mcLayer').addEventListener('paste', e => {
   if (e.target.id !== 'mcPaste') return;
   e.preventDefault();
   takeNames(e.clipboardData ? e.clipboardData.getData('text/plain') : '');
 });
-document.addEventListener('click', e => {
-  const b = e.target.closest('[data-m]');
-  if (!b || b.disabled || (b.classList.contains('msheet') && e.target !== b)) return;
-  const [f, x, y] = b.dataset.m.split(':');
-  DO[f](x, y, b);
-});
-$('#mcLayer').addEventListener('change', e => { if (e.target.id === 'mcPick') helpSheet(e.target.value); });
-$('#mcLayer').addEventListener('submit', async e => {
-  e.preventDefault();
-  const mail = $('#mcMail').value.trim(), password = $('#mcPass').value;
-  $('#mcPass').value = '';
-  Help.err = '';
-  try { await Help.auth('password', { email: mail, password }); } catch (x) { Help.err = x.message === 'login' ? 'That email and password did not work.' : 'Could not reach the practice app. Try again.'; }
-  helpSheet();
-});
 $('#mcBtn').addEventListener('click', show);
 $('#mcSwitch').addEventListener('click', () => {
   B.closeMenus(); setOn(!st.on);
-  if (st.on) show(); else { hide(); toast('Mission Control is off. BoardCam is back to how it was.', 2600); }
+  if (st.on) show(); else { hide(); takeDown(); toast('Mission Control is off. BoardCam is back to how it was.', 2600); }
 });
-$('#wkSave').addEventListener('click', () => { if (st.open) load(); });   // a link just pasted in
-document.addEventListener('visibilitychange', () => {   // back after a while: fresh plan, and no list of codes left showing
-  if (document.visibilityState === 'hidden') { if (shown) shut(); const box = $('#mcPaste'); if (box) box.value = ''; } else if (st.open && st.plan && Date.now() - st.plan.at > 600000) load();
+document.addEventListener('visibilitychange', () => {   // away: no names left showing. Back: how is the class doing now?
+  if (document.hidden) { Names.hide(); const box = $('#mcPaste'); if (box) box.value = ''; draw(); } else if (st.on && (st.v || st.open)) refresh();
 });
+window.addEventListener('online', () => { if (st.on && st.v) refresh(); });
 
 setOn(st.on);
-// it opens first, unless today's lesson is already open: then BoardCam goes straight back to that slide
-B.ready.then(() => { const r = rec(); if (st.on && !(r && r.date === today() && deckCaps().length)) show(); });
+// BoardCam opens on the slides. If a class is going, the button says so within a few seconds.
+B.ready.then(() => { if (st.on && App.known) load(); });
 })();

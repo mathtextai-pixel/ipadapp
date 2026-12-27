@@ -13,13 +13,13 @@ iPad's own browser storage, so they are still there after the iPad locks, you sw
 apps, or you close BoardCam. **More → New class** erases them from the iPad. **Save**
 sends the current page (with your markings) to Photos or Files.
 
-**Mission Control** (off until you turn it on) reads the plan and lesson links from that same
-courier link and keeps the last copy on the iPad. Its **Who needs help** list shows a made-up
-class for now. Names pasted in from a teacher's own sheet are saved on that iPad only, in
-BoardCam's own storage (in a browser tab, in memory only), until **Erase names** or a new list. They are
-never sent, logged or drawn on the board, and stay hidden until a tap. **New class** does not erase
-them. Review and Jeopardy pages opened inside BoardCam run in a sandbox, so they can't read its storage. No student
-name or code belongs in this repository.
+**Mission Control** (off until you turn it on under More) runs the students' screens in the practice
+app. It asks for the teacher login of that app and never keeps the password. A student is an animal
+code there; no name is in the app or in this repository. Results are held in memory only. The board
+gets a problem, a percent and a wrong answer that two or more students share, never who. Names pasted
+in from a teacher's own sheet are saved on that iPad only, in BoardCam's own storage (in a browser
+tab, in memory only), until **Erase names** or a new list. They are never sent, logged or drawn on
+the board, and hide again after a minute. **New class** does not erase them.
 
 ## Install on the iPad
 
@@ -33,7 +33,7 @@ name or code belongs in this repository.
 | --- | --- |
 | **Slides** | Open a PDF of your deck from the Files picker (Google Drive, iCloud, On My iPad). Each page becomes a slide |
 | **This week** | Pick a deck from your *This Week* Google Drive folder, with no Files picker. The first time, paste the link from your courier script (set-up is in the `math-classroom` repository, `courier/README.md`). A deck you have opened once stays on the iPad and opens without Wi-Fi. **More → This week link…** changes or removes the link |
-| **More → Mission Control: off / on** | A first screen for the day, with both classes side by side: open the slides at any part, open a student link or show the board "Open your Today bookmark", see what is on the board now, and who needs help. It never goes to the board. Off, BoardCam is as it was. Code in `mission.js` and `mission.css` |
+| **More → Mission Control: off / on** | Your students' screens, from the iPad. Five buttons: **POD**, **Go over it**, **Eyes up**, **CYU**, **Practice**. Eyes up only pauses; any other button closes what was open, with **Undo** for a few seconds. Below them: who has finished, who needs help (tap a student for their answers), each problem's percent, and three groups once a task closes. **Go over it** puts the most missed problem on the board, and your slide comes back when you leave it. The slides stay up the rest of the time and work with no internet; a button that can't be sent says so and keeps trying. It needs class mode turned on for the class. Off, BoardCam is as it was. Code in `mission.js` and `mission.css`; its test is in the practice app's repository |
 | **Teacher** | A column on the right for running the lesson: jump to **Launch / Boards / Notes / Check**, pick a slide by number, **Back / Next**, and **Show answers** (puts the answers on the slide for the class). Below that are the notes only you see: answers, hints, extensions, talking points. Appears for decks opened with **This week** that have a matching `…_Deck_Teacher.pdf` in the same folder. Tap the notes to make the column wider. The native app never sends the column to the board; plain screen mirroring shows the whole iPad, so turn it off there |
 | **Camera** → big white button | Snap as many photos as you like, then tap **Done**. Photos go in right after the page you were on |
 | Apple Pencil | Write, circle, check |
