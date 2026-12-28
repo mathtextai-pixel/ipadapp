@@ -100,7 +100,7 @@
   // spec: { type:'plot', xmax, ymax, ystep, every, points, xname, yname, xlabel, ylabel, alt }
   // Axes from 0, a grid line for every step, and a number on every line or every other one.
   function plotSvg(spec) {
-    const left = spec.ylabel ? 74 : 52, top = 26, w = 380, h = 290, right = 26, bottom = spec.xlabel ? 66 : 44;
+    const left = spec.ylabel ? 74 : 52, top = 34, w = 380, h = 290, right = spec.xlabel ? 26 : 46, bottom = spec.xlabel ? 66 : 44;
     const W = left + w + right, H = top + h + bottom, X = (x) => left + (x / spec.xmax) * w, Y = (y) => top + h - (y / spec.ymax) * h, r = (n) => Math.round(n * 10) / 10;
     const out = [], grid = '#cdd4e2', ink = '#1f2430';
     for (let x = 0; x <= spec.xmax; x++) {
@@ -115,9 +115,9 @@
     out.push(`<path d="M${left} ${top - 12} V${top + h} H${left + w + 14}" fill="none" stroke="${ink}" stroke-width="2.5"/>`,
       `<path d="M${left - 6} ${top - 6} L${left} ${top - 16} L${left + 6} ${top - 6} M${left + w + 8} ${top + h - 6} L${left + w + 18} ${top + h} L${left + w + 8} ${top + h + 6}" fill="none" stroke="${ink}" stroke-width="2.5"/>`);
     if (spec.xlabel) out.push(`<text x="${left + w / 2}" y="${H - 12}" text-anchor="middle" font-size="18" font-weight="600">${esc(spec.xlabel)}</text>`);
-    else out.push(`<text x="${left + w + 20}" y="${top + h + 24}" text-anchor="end" font-size="20" font-style="italic">${esc(spec.xname)}</text>`);
+    else out.push(`<text x="${left + w + 26}" y="${top + h + 6}" font-size="20" font-style="italic">${esc(spec.xname)}</text>`);
     if (spec.ylabel) out.push(`<text transform="translate(20 ${top + h / 2}) rotate(-90)" text-anchor="middle" font-size="18" font-weight="600">${esc(spec.ylabel)}</text>`);
-    else out.push(`<text x="${left - 14}" y="${top - 4}" text-anchor="end" font-size="20" font-style="italic">${esc(spec.yname)}</text>`);
+    else out.push(`<text x="${left + 12}" y="${top - 12}" font-size="20" font-style="italic">${esc(spec.yname)}</text>`);
     out.push(`<path d="M${spec.points.map(([x, y]) => `${r(X(x))} ${r(Y(y))}`).join(' L')}" fill="none" stroke="#2f4ea1" stroke-width="3"/>`,
       ...spec.points.map(([x, y]) => `<circle cx="${r(X(x))}" cy="${r(Y(y))}" r="6" fill="#2f4ea1"/>`));
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(spec.alt || 'Graph')}" font-family="system-ui, Arial, sans-serif" fill="#111827">${out.join('')}</svg>`;

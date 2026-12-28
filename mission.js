@@ -204,18 +204,23 @@ function drawOver(c, o, pic) {
 
   const low = 890, room = W - 2 * M;   // the bottom part keeps its place, so ink on the problem stays right
   x.fillStyle = '#16181d';
-  const many = o.choices.length > 0, q = (o.prompt.length > 110 ? say : bold).fit(o.prompt, room, pic ? 250 : many ? 380 : 640, 96, 50);
-  let y = (o.prompt.length > 110 ? say : bold).draw(q, M, 200, room);
-  let from = M, wide = room;   // where the choices go
-  if (pic) {   // under the problem; on the left when there are choices
-    const top = y + 36, bw = many ? room * 0.46 : room, bh = low - 40 - top, k = Math.min(bw / pic.width, bh / pic.height, 3.4), w = pic.width * k, h = pic.height * k;
-    if (k > 0) x.drawImage(pic, M + (bw - w) / 2, top + (bh - h) / 2, w, h);
-    if (many) { from = M + bw + 60; wide = room - bw - 60; }
+  const many = o.choices.length > 0, f = o.prompt.length > 110 ? say : bold;
+  let wide = room;   // for the words and the choices
+  // A graph is as tall as the page allows, on the right, so it can be read from the back of the room.
+  const tall = pic && pic.width / pic.height < 2.2;
+  if (tall) { const h = low - 40 - 160, w = pic.width * h / pic.height; x.drawImage(pic, W - M - w, 160, w, h); wide = room - w - 60; }
+  x.fillStyle = '#16181d';
+  const q = f.fit(o.prompt, wide, tall && many ? 330 : pic && !tall ? 250 : many ? 380 : 640, 96, 50);
+  let y = f.draw(q, M, 200, wide);
+  if (pic && !tall) {   // a number line or a table goes under the problem
+    const top = y + 36, bh = low - 40 - top, k = Math.min(room / pic.width, bh / pic.height, 3.4), w = pic.width * k, h = pic.height * k;
+    if (k > 0) x.drawImage(pic, M + (room - w) / 2, top + (bh - h) / 2, w, h);
+    y = top + (bh + h) / 2;
   }
   if (many) {
-    const two = o.choices.length > 2 && !pic ? 2 : 1, cw = two === 1 && pic ? wide : (room - 60) / 2, rows = Math.ceil(o.choices.length / two), h = Math.min(150, (low - 40 - y - 40) / rows);
+    const two = o.choices.length > 2 && !tall ? 2 : 1, cw = tall ? wide : (room - 60) / 2, rows = Math.ceil(o.choices.length / two), h = Math.min(150, (low - 40 - y - 40) / rows);
     o.choices.forEach((t, k) => {
-      const px = from + (k % two) * (cw + 60), py = y + 40 + Math.floor(k / two) * h, l = say.fit(t, cw - 120, h - 14, 70, 34);
+      const px = M + (k % two) * (cw + 60), py = y + 40 + Math.floor(k / two) * h, l = say.fit(t, cw - 120, h - 14, 70, 34);
       text('ABCDEF'[k], px, py + Math.max(l.lines[0].up, 50), 54, 700, '#7b3fa0');
       x.fillStyle = '#16181d'; say.draw(l, px + 90, py, cw - 120);
     });
