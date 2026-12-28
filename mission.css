@@ -62,6 +62,8 @@ body.board #mission, body.board #mcLayer { display: none !important; }
 #mission select { height: 44px; max-width: 100%; border: 1px solid #555; border-radius: 10px; background: #2c2c2c; color: #fff; font: inherit; font-size: 16px; padding: 0 10px; } #mission h4 select { flex: 1; }
 #mission .samp { color: #ffd866; }
 #mission .undo.warn { color: #ffd866; }
+#mission .undo.other { max-width: none; background: #2e2e2e; border-radius: 13px; padding: 10px 14px; margin-bottom: 12px; flex-wrap: wrap; }
+#mission .it .fig svg { max-width: 100%; height: auto; max-height: 190px; background: #fff; border-radius: 8px; padding: 6px; }
 #mission .mtop + .low { padding-top: 16px; }
 #mission .in { max-width: 560px; } #mission .in form { display: grid; gap: 10px; }
 #mission .in input { padding: 13px; border-radius: 10px; border: 1px solid #555; background: #151515; color: #fff; font: inherit; -webkit-user-select: text; user-select: text; }
