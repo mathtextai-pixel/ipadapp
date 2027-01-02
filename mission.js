@@ -8,6 +8,10 @@
  * It is drawn on the iPad only: the native app sends the board one page, never this screen. Plain
  * screen mirroring shows the whole iPad, this screen included.
  *
+ * A lesson's own slides run the POD, the CYU and the pre-skills check too ("the deck", below): a start
+ * slide with buttons on the iPad only, then a page for each problem and each answer. What the class
+ * should see is in the slides; what it shouldn't is on this screen. Both press the same buttons.
+ *
  * The slides keep working with no internet. A button that can't be sent waits, says so, and keeps
  * trying; pressing another one takes its place.
  */
@@ -18,7 +22,9 @@ if (!B) return;   // the board copy
 const { S, toast } = B;
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem('bc.mc.' + k)); return v == null ? d : v; } catch (_) { return d; } }, set(k, v) { try { localStorage.setItem('bc.mc.' + k, JSON.stringify(v)); } catch (_) {} } };
+const TRY = /[?&]try\b/.test(location.search);   // ?try: a made-up class in the page itself, to click through (try.js). Nothing is sent or read.
+const KEPT = TRY ? 'bc.try.' : 'bc.mc.';
+const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(KEPT + k)); return v == null ? d : v; } catch (_) { return d; } }, set(k, v) { try { localStorage.setItem(KEPT + k, JSON.stringify(v)); } catch (_) {} } };
 
 const I = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const MODES = {
@@ -35,14 +41,14 @@ const mmss = n => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16)));
 
 /* v: the class as the service last told it. want: a button that has not got through yet. */
-const st = { on: store.get('on', false), open: false, list: null, cls: store.get('class', ''), lesson: '', v: null, at: 0, tab: 'help', who: null, up: false, want: null, err: '', login: '', undoAt: 0 };
+const st = { on: store.get('on', false), open: false, list: null, cls: store.get('class', ''), lesson: '', v: null, at: 0, tab: 'help', who: null, up: false, want: null, err: '', login: '', undoAt: 0, back: null, tapped: 0 };
 
 /* ------------------------------------------------------- the practice app's teacher service */
 const App = {
   URL: 'https://gorvcvovtxykqzrscayg.supabase.co',
   KEY: 'sb_publishable_CFzz592giYGX2XLp2rryeg_ohUSmG4o',   // public by design, as on the student site
   tok: null,
-  get known() { return !!store.get('teacher', null); },
+  get known() { return TRY || !!store.get('teacher', null); },
   async post(path, headers, body) {   // a request that hangs is given up on, so it can be tried again
     const stop = new AbortController(), t = setTimeout(() => stop.abort(), 12000);
     try {
@@ -58,6 +64,7 @@ const App = {
   },
   renewing: null,
   async ask(body) {
+    if (TRY) return window.BoardTry.ask(body);
     if (!this.tok || this.tok.until < Date.now()) {
       const refresh = store.get('teacher', null);
       if (!refresh) throw new Error('login');
@@ -190,7 +197,8 @@ function pen(x, weight) {
   return { fit, draw };
 }
 // The problem, how the class did, the wrong answer most of them share, and the right one when it is time. Never who.
-function drawOver(c, o) {
+// pic: the table or graph that goes with the problem, already loaded as an image.
+function drawOver(c, o, pic) {
   const W = 2400, H = 1350, M = 90;
   c.width = W; c.height = H;
   const x = c.getContext('2d'), say = pen(x, 400), bold = pen(x, 700);
@@ -198,27 +206,41 @@ function drawOver(c, o) {
   const panel = (px, y, w, h, fill, dash) => { x.beginPath(); x.roundRect(px, y, w, h, 34); if (fill) { x.fillStyle = fill; x.fill(); } if (dash) { x.strokeStyle = '#9aa3b2'; x.lineWidth = 6; x.setLineDash([22, 16]); x.stroke(); x.setLineDash([]); } };
   x.textBaseline = 'alphabetic';
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
-  x.fillStyle = '#7b3fa0'; x.fillRect(0, 0, W, 130);
+  const hue = o.task === 'cyu' ? (o.ready ? '#0f7b6c' : '#1e63c4') : '#7b3fa0';
+  x.fillStyle = hue; x.fillRect(0, 0, W, 130);
   text(`GO OVER THE ${o.label.toUpperCase()}`, M, 84, 54, 700, '#fff');
   text(`Problem ${o.item} of ${o.total}`, M + (o.label.length > 4 ? 1160 : 760), 84, 54, 400, '#fff');
   panel(W - M - 380, 28, 380, 76, '#fff'); text('Eyes up here', W - M - 190, 82, 44, 700, '#16181d', 'center');
 
   const low = 890, room = W - 2 * M;   // the bottom part keeps its place, so ink on the problem stays right
   x.fillStyle = '#16181d';
-  const many = o.choices.length > 0, q = (o.prompt.length > 110 ? say : bold).fit(o.prompt, room, many ? 380 : 640, 96, 50);
-  let y = (o.prompt.length > 110 ? say : bold).draw(q, M, 200, room);
+  const many = o.choices.length > 0, f = o.prompt.length > 110 ? say : bold;
+  let wide = room;   // for the words and the choices
+  // A graph is as tall as the page allows, on the right, so it can be read from the back of the room.
+  const tall = pic && pic.width / pic.height < 2.2;
+  if (tall) { const h = low - 40 - 160, w = pic.width * h / pic.height; x.drawImage(pic, W - M - w, 160, w, h); wide = room - w - 60; }
+  x.fillStyle = '#16181d';
+  const q = f.fit(o.prompt, wide, tall && many ? 330 : pic && !tall ? 250 : many ? 380 : 640, 96, 50);
+  let y = f.draw(q, M, 200, wide);
+  if (pic && !tall) {   // a number line or a table goes under the problem
+    const top = y + 36, bh = low - 40 - top, k = Math.min(room / pic.width, bh / pic.height, 3.4), w = pic.width * k, h = pic.height * k;
+    if (k > 0) x.drawImage(pic, M + (room - w) / 2, top + (bh - h) / 2, w, h);
+    y = top + (bh + h) / 2;
+  }
   if (many) {
-    const two = o.choices.length > 2 ? 2 : 1, cw = (room - 60) / 2, rows = Math.ceil(o.choices.length / two), h = Math.min(150, (low - 40 - y - 40) / rows);
+    const two = o.choices.length > 2 && !tall ? 2 : 1, cw = tall ? wide : (room - 60) / 2, rows = Math.ceil(o.choices.length / two), h = Math.min(150, (low - 40 - y - 40) / rows);
     o.choices.forEach((t, k) => {
       const px = M + (k % two) * (cw + 60), py = y + 40 + Math.floor(k / two) * h, l = say.fit(t, cw - 120, h - 14, 70, 34);
-      text('ABCDEF'[k], px, py + Math.max(l.lines[0].up, 50), 54, 700, '#7b3fa0');
+      text('ABCDEF'[k], px, py + Math.max(l.lines[0].up, 50), 54, 700, hue);
       x.fillStyle = '#16181d'; say.draw(l, px + 90, py, cw - 120);
     });
   }
   const ph = H - low - 60, pw = 620;
-  panel(M, low, pw, ph, '#7b3fa0');
-  text(o.pct + '%', M + 48, low + 220, 210, 700, '#fff');
-  text('got it on the', M + 52, low + 300, 52, 400, '#fff'); text('first try', M + 52, low + 362, 52, 400, '#fff');
+  panel(M, low, pw, ph, hue);
+  if (o.pct == null) { text('No', M + 48, low + 190, 150, 700, '#fff'); text('answers', M + 48, low + 320, 120, 700, '#fff'); } else {
+    text(o.pct + '%', M + 48, low + 220, 210, 700, '#fff');
+    text('got it on the', M + 52, low + 300, 52, 400, '#fff'); text('first try', M + 52, low + 362, 52, 400, '#fff');
+  }
   const bw = (room - pw - 100) / 2, x1 = M + pw + 50, x2 = x1 + bw + 50;
   const card = (px, title, body, fill, dash) => {
     panel(px, low, bw, ph, fill, dash);
@@ -229,7 +251,7 @@ function drawOver(c, o) {
     const l = say.fit(body, bw - 90, ph - 150, 100, 38);
     say.draw(l, px + 45, low + 110 + Math.max(0, (ph - 150 - l.h) / 2), bw - 90);
   };
-  if (o.common) card(x1, 'The most common wrong answer', o.common, '#fdf0d5'); else card(x1, o.pct === 100 ? 'Nobody missed this one.' : 'No wrong answer came up twice.', '', '#fdf0d5');
+  if (o.common) card(x1, 'The most common wrong answer', o.common, '#fdf0d5'); else card(x1, o.pct == null ? 'Nobody answered this one.' : o.pct === 100 ? 'Nobody missed this one.' : 'No wrong answer came up twice.', '', '#fdf0d5');
   if (o.shown) card(x2, 'Answer', o.answer, '#e3f4e6'); else card(x2, o.pct === 100 ? 'How do you know it is right?' : 'What went wrong? Fix it with your neighbor.', '', '', true);
 }
 
@@ -238,19 +260,39 @@ const own = () => S.captures.find(c => c.meta && c.meta.mc) || null;   // the pa
 const lastSlide = () => { const c = B.current(); if (c && !(c.meta && c.meta.mc)) return c; const i = S.captures.indexOf(own()); return S.captures[i - 1] || S.captures[i + 1] || null; };
 function takeDown() { st.up = false; const o = own(); if (!o) return; const back = lastSlide(); if (back && B.current() === o) B.showInActive(back); B.deleteCapture(o, true); }
 const shared = p => (p.common && p.common.n > 1 ? p.common.text : '');   // one student's own answer never goes on the board
+// The table or graph of a problem as an image, or null. A problem that is answered on a number line gets its
+// empty line, and the finished graph once the answer shows.
+async function picture(o) {
+  const F = window.Figures;
+  if (!F) return null;
+  const svg = o.figure ? F.figureSvg(o.figure) : o.line ? F.lineSvg(o.line, o.shown && o.graph ? F.lineState(o.line, o.graph) : null, 'right') : '';
+  if (!svg) return null;
+  const img = new Image();
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  try { await img.decode(); } catch (_) { return null; }   // the problem still goes up, without its picture
+  const [, w, h] = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+  img.width = +w; img.height = +h;
+  return img;
+}
+// A graphed answer comes as words, "closed circle at \\(8\\), shaded to the right": back into what the number line is drawn from.
+const graphOf = b => { const m = b.line && /^(open|closed) circle at \\\((.+?)\\\), shaded to the (left|right)/.exec(b.answer); return b.graph || (m ? [m[1], m[3], m[2].replace(/\\frac\{(\d+)\}\{(\d+)\}/, '$1/$2')].join('|') : null); };
+const jobOf = (v, p, shown) => ({ task: v.now.task, ready: !!v.ready, label: label(v), item: p.item, total: v.total, prompt: p.board.prompt, choices: p.board.choices, figure: p.board.figure, line: p.board.line, graph: graphOf(p.board), answer: p.board.answer, pct: p.pct, common: shared(p), shown });
 let putting = Promise.resolve();
 // Swaps the page without the slide flashing up in between. Ink on the same problem stays.
 function putUp(item, shown) {
   const v = st.v, p = v && v.problems[item - 1];
   if (!p) return;
+  if (runOf(keyOf(v.now))) { showGo(keyOf(v.now), item, shown); return; }
   st.up = true;
-  const job = { task: v.now.task, label: label(v), item, total: v.total, prompt: p.board.prompt, choices: p.board.choices, answer: p.board.answer, pct: p.pct == null ? 0 : p.pct, common: shared(p), shown };
+  const job = jobOf(v, p, shown);
   putting = putting.then(async () => {
     if (!st.up) return;
     const was = own(), problem = job.task + ':' + v.now.lesson + ':' + item, key = problem + ':' + (shown ? 1 : 0) + ':' + job.pct;
     if (was && was.meta.mc === key) { if (B.current() !== was) B.showInActive(was); return; }
+    const pic = await picture(job);
+    if (!st.up) return;
     const c = document.createElement('canvas');
-    drawOver(c, job);
+    drawOver(c, job, pic);
     const cap = await B.addPage(c, c.width, c.height, { kind: 'slide', maxEdge: B.SLIDE_EDGE, after: was || undefined, strokes: was && was.meta.problem === problem ? was.strokes.slice() : [],
       meta: { mc: key, problem, title: label(v, true) + ', problem ' + item } });
     c.width = c.height = 0;
@@ -294,7 +336,7 @@ const Names = (() => {
       if (keeps) {
         store.set('names', { at, list: [...m] });
         saved = (store.get('names', null) || {}).at === at;   // storage can be full or refused
-        if (!saved) localStorage.removeItem('bc.mc.names');   // never leave an older list behind
+        if (!saved) localStorage.removeItem(KEPT + 'names');   // never leave an older list behind
         else try { navigator.storage.persist().catch(() => {}); } catch (_) {}
       }
       return '';
@@ -302,7 +344,7 @@ const Names = (() => {
     of(c) { return on && map ? map.get(key(c)) || '' : ''; },
     show() { on = true; clearTimeout(timer); timer = setTimeout(() => { Names.hide(); draw(); }, 60000); },
     hide() { on = false; clearTimeout(timer); },
-    erase() { map = null; at = 0; saved = false; Names.hide(); localStorage.removeItem('bc.mc.names'); return localStorage.getItem('bc.mc.names') === null; },
+    erase() { map = null; at = 0; saved = false; Names.hide(); localStorage.removeItem(KEPT + 'names'); return localStorage.getItem(KEPT + 'names') === null; },
   };
 })();
 
@@ -323,11 +365,12 @@ const running = () => mode() !== 'home';
 let timer = 0, asking = 0;
 function beat(ms) {
   clearTimeout(timer);
-  if (!st.on || !App.known || !st.v && !st.open) return;
+  const near = onStart();   // a start slide is up: its counts are on the board
+  if (!st.on || !App.known || !st.v && !st.open && !near) return;
   const live = st.v && st.v.now && st.v.now.mode !== 'home';
-  timer = setTimeout(refresh, ms || (st.err ? 5000 : live ? (st.open || TASKS.includes(st.v.now.mode) ? 4000 : 15000) : st.open ? 15000 : 120000));
+  timer = setTimeout(refresh, ms || (st.err ? 5000 : live ? (st.open || near || TASKS.includes(st.v.now.mode) ? 4000 : 15000) : near ? 5000 : st.open ? 15000 : 120000));
 }
-function take(v) { if (v.id !== st.cls) return; st.v = v; st.at = Date.now(); st.err = ''; if (v.now && v.now.undo) st.undoAt = Date.now() + v.now.undo.seconds * 1000; else st.undoAt = 0; }
+function take(v) { if (v.id !== st.cls) return; st.v = v; remember(v); st.at = Date.now(); st.err = ''; if (v.now && v.now.undo) st.undoAt = Date.now() + v.now.undo.seconds * 1000; else st.undoAt = 0; }
 function trouble(e) {
   if (e.message === 'login' || e.message === 'not_teacher') { st.login = e.message; st.v = null; st.list = null; if (st.want) st.want = null; } else st.err = e.message;
 }
@@ -363,7 +406,7 @@ async function refresh() {
 let sending = false;
 const queue = [];
 function send(job) {
-  if (job.mode) { for (let i = queue.length - 1; i >= 0; i--) if (!queue[i].started) queue.splice(i, 1); st.want = { mode: job.mode, ready: job.ready, since: Date.now(), tries: 0 }; }
+  if (job.mode) { for (let i = queue.length - 1; i >= 0; i--) if (!queue[i].started) queue.splice(i, 1); st.want = { mode: job.mode, ready: job.ready, key: job.key, since: Date.now(), tries: 0 }; }
   queue.push(job);
   draw();
   if (!sending) pump();
@@ -402,22 +445,27 @@ async function pump() {
 }
 const worst = () => { const ps = st.v ? st.v.problems.filter(p => p.n) : []; return ps.length ? ps.reduce((a, b) => (b.pct < a.pct ? b : a)).item : 1; };
 // `ready` is a pre-skills check, such as 5-0. It is sent as a CYU with that id.
-function go(m, ready) {
-  const now = mode(), n = st.v && st.v.now, other = m === 'cyu' && now === 'cyu' && !st.want && n && n.lesson !== (ready || chooseLesson());
+// `o.slide`: pressed on a start slide, which says its own lesson and keeps its place on the board.
+function go(m, ready, o = {}) {
+  const now = mode(), n = st.v && st.v.now, lesson = ready || o.lesson || chooseLesson(), other = m === 'cyu' && now === 'cyu' && !st.want && n && n.lesson !== lesson;
+  if (other && o.slide) { toast(`The ${label(st.v)} is still open. End it first.`, 3500); return; }
   if (other) { toast(`Tap Eyes up or Practice first, then start the ${ready ? CHECK : 'CYU'}.`, 3500); return; }
   if (!cls() || m === now || (m === 'over' && !(n && n.task))) return;
   st.who = null;
-  const lesson = ready || chooseLesson(), body = { action: 'class_press', mode: m, lesson, press: uuid() };
-  if (m === 'over') { body.item = worst(); putUp(body.item, false); } else takeDown();
-  send({ mode: m, ready, body, then: v => { if (v.now.mode === 'over') { if (st.up) putUp(v.now.item, v.now.shown); } else takeDown(); } });
+  const body = { action: 'class_press', mode: m, lesson, press: uuid() }, deck = n && n.task && !!runOf(keyOf(n));
+  if (m === 'over') { body.item = o.slide ? 1 : worst(); if (deck) st.up = false; else putUp(body.item, false); } else takeDown();
+  send({ mode: m, ready, key: m === 'pod' ? 'pod' : m === 'cyu' ? 'cyu:' + lesson : n && n.task ? keyOf(n) : '', body, then: v => {
+    if (v.now.mode !== 'over') takeDown();
+    else if (!runOf(keyOf(v.now))) { if (st.up) putUp(v.now.item, v.now.shown); } else if (!o.slide) putUp(v.now.item, v.now.shown);
+  } });
 }
 const DO = {
   hide, shut, go(m) { go(m); }, ready(id) { go('cyu', id); },
   end() { go('home'); },
   undo() { st.undoAt = 0; send({ body: { action: 'class_undo', press: uuid() }, then: v => { if (v.now.mode === 'over') putUp(v.now.item, v.now.shown); else takeDown(); } }); },
   tab(t) { st.tab = t; draw(); }, who(sid) { st.who = sid; draw(); }, unwho() { st.who = null; draw(); },
-  item(k) { board(+k, false); }, answer() { const n = st.v.now; board(n.item, !n.shown); },
-  down() { takeDown(); draw(); }, back() { const n = st.v.now; putUp(n.item, n.shown); },
+  item(k) { board(+k, false); }, answer() { const g = goPage(), n = g ? g.meta : st.v.now; board(n.item, !n.shown); },
+  down() { if (goPage()) B.showInActive(S.captures.includes(st.back) ? st.back : runOf(goPage().meta.go) || S.captures[0]); takeDown(); draw(); }, back() { const n = st.v.now; putUp(n.item, n.shown); },
   names() { if (!Names.have) namesSheet(); else { Names.on ? Names.hide() : Names.show(); draw(); } }, addNames() { namesSheet(); },
   erase() { toast(Names.erase() ? 'Names erased from this iPad.' : 'Could not erase the names. Try again.', 2600); namesSheet(); draw(); },
   useNames() { const box = $('#mcPaste'), text = box.value; box.value = ''; takeNames(text); },
@@ -433,6 +481,227 @@ function board(item, shown) {
   for (let i = queue.length - 1; i > 0; i--) if (queue[i].body.action === 'class_board') queue.splice(i, 1);
   send({ body: { action: 'class_board', item, shown } });
 }
+
+/* ------------------------------------------------------------------ the deck
+ * The lesson's own slides run the POD, the CYU and the pre-skills check. Each has a start slide (run.js
+ * draws it): how many are signed in, then how many have finished each problem. Counts only.
+ * Its buttons sit in a bar over the slides on this iPad; the board never gets them.
+ * When it ends, a page for each problem and one for each answer go in right behind it, and turning to
+ * one tells the students' screens which problem is up. Going back to the start slide changes nothing.
+ * Nothing here touches the slides that were opened: these pages go in between them.
+ */
+const DECK = !!(B.Hooks && B.setRun && window.RunSlide && $('#runBar'));   // an older copy of one of the files can be around for a few minutes after an update
+const keyOf = n => (n.task === 'pod' ? 'pod' : 'cyu:' + n.lesson);
+const meta = c => (c && c.meta) || {};
+const runOf = key => { if (!DECK) return null; const c = B.current(); return meta(c).run && c.meta.run.key === key ? c : S.captures.filter(k => meta(k).run && k.meta.run.key === key).pop() || null; };
+const onStart = () => !!meta(B.current()).run;
+const goPage = () => (meta(B.current()).go ? B.current() : null);
+const goPages = key => S.captures.filter(c => meta(c).go === key);
+const current = key => !!(st.v && st.v.now && st.v.now.task && st.v.now.mode !== 'home' && keyOf(st.v.now) === key);
+const NAME = { pod: 'POD', cyu: 'CYU', ready: 'pre-skills check' }, big = t => t[0].toUpperCase() + t.slice(1);
+
+// What this class can run, kept so the slides have their places even when the iPad is offline or signed out.
+function remember(v) {
+  const c = cls();
+  if (!c || !c.on) return;
+  store.set('plan', { course: c.course, cyu: c.lessons.filter(l => l.cyu).map(l => l.id), readies: (v.readies || []).map(r => ({ id: r.id, topic: r.topic, before: r.before, total: r.total })) });
+}
+// The start slides the open deck should have. Day 1 of a topic's first lesson opens with the pre-skills
+// check where the POD would be. Day 2 has no CYU.
+function wanted() {
+  const d = fromDeck(), p = store.get('plan', null), c = cls();
+  if (!st.on || !d || !p || p.course !== d.course || (st.list && c && !c.on)) return [];
+  const day2 = /_Day2/i.test(B.deckName()), r = !day2 && p.readies.find(x => x.before === d.lesson), at = { course: d.course, lesson: d.lesson }, sub = 'Lesson ' + d.lesson;
+  return [r ? { key: 'cyu:' + r.id, kind: 'ready', ...at, ready: r.id, total: r.total, sub: 'Topic ' + r.topic } : { key: 'pod', kind: 'pod', ...at, total: 4, sub },
+    ...(!day2 && p.cyu.includes(d.lesson) ? [{ key: 'cyu:' + d.lesson, kind: 'cyu', ...at, total: 4, sub }] : [])];
+}
+function deckPages() {
+  let id = ''; try { id = localStorage.getItem('bc.deckId') || ''; } catch (_) {}
+  const mine = S.captures.filter(c => c.deck && c.deck === id && !meta(c).run && !meta(c).go);
+  return mine.length ? mine : S.captures.filter(c => c.kind === 'slide' && c.page);
+}
+// The POD goes behind the warm-up; the CYU goes in front of the paper one.
+function placeFor(run, pages) {
+  if (run.kind !== 'cyu') return pages.filter(c => meta(c).ph === 'warm' && meta(c).title !== 'POD').pop() || pages.find(c => meta(c).ph === 'open') || pages[0];
+  const next = pages.find(c => meta(c).ph === 'check') || pages.find(c => ['book', 'extra', 'done', 'hw'].includes(meta(c).ph));
+  const i = next ? S.captures.indexOf(next) : -1;
+  return i > 0 ? S.captures[i - 1] : pages[pages.length - 1];
+}
+let laying = false, noLay = '';
+async function layOut() {   // once for each deck that is opened: a start slide that was deleted stays deleted
+  if (laying || S.opening) return;
+  const pages = deckPages(), list = pages.length ? wanted() : [];
+  if (!list.length) return;
+  const tag = pages[0].id, was = store.get('laid', null), done = was && was.tag === tag ? was.keys : [], todo = list.filter(r => !done.includes(r.key));
+  if (!todo.length || noLay === tag) return;
+  laying = true;
+  try {
+    for (const run of todo) {
+      const now = deckPages();
+      if (!now.length || now[0].id !== tag) break;   // another deck was opened meanwhile
+      const c = document.createElement('canvas');
+      window.RunSlide.base(c, run);
+      await B.addPage(c, c.width, c.height, { kind: 'slide', maxEdge: B.SLIDE_EDGE, after: placeFor(run, now), deck: now[0].deck || null, meta: { ph: run.kind, title: big(NAME[run.kind]), run } });
+      c.width = c.height = 0;
+      done.push(run.key); store.set('laid', { tag, keys: done });
+    }
+  } catch (e) { console.error(e); noLay = tag; } finally { laying = false; }   // no second try: Mission Control still has every button
+  B.refreshTray(); deckSync();
+}
+
+// How a start slide stands. A press that is on its way counts for the buttons, not for the board.
+function stateOf(key) {
+  const w = st.want;
+  if (w && w.key) { if (w.key === key) return w.mode === 'eyes' ? 'paused' : TASKS.includes(w.mode) ? 'open' : 'closed'; if (TASKS.includes(w.mode) && current(key)) return 'closed'; }
+  return current(key) ? (!st.v.now.open ? 'closed' : st.v.now.mode === 'eyes' ? 'paused' : 'open') : goPages(key).length ? 'closed' : 'ready';
+}
+const kept = {};   // the last counts of a task that is over
+function counts(run) {
+  const v = st.v, key = run.key;
+  if (!v || !v.now || !cls() || cls().course !== run.course) return null;
+  if (!current(key)) return goPages(key).length ? kept[key] || null : { state: 'ready', here: v.here.length, total: run.total };
+  return (kept[key] = { state: !v.now.open ? 'closed' : v.now.mode === 'eyes' ? 'paused' : 'open', here: v.here.length, done: v.finished, total: v.total,
+    items: v.problems.map((_, k) => v.students.filter(s => s.rows[k] && s.rows[k].level).length) });
+}
+let painted = '{}';
+function deckSync() {
+  if (!DECK || !B.Hooks.page) return;   // not started yet
+  if (st.on) layOut();
+  const runs = st.on ? S.captures.filter(c => meta(c).run) : [], now = {};
+  for (const c of runs) { const k = counts(c.meta.run); if (k) now[c.meta.run.key] = k; }
+  const text = JSON.stringify(now);
+  if (text !== painted) { painted = text; B.setRun(now); }
+  const v = st.v;
+  if (v && v.now && v.now.task && v.now.mode !== 'home' && !st.want && !sending) {
+    const key = keyOf(v.now);
+    if (v.now.open) dropGo(key); else if (runOf(key)) buildGo(key);
+  }
+  bar();
+}
+function deckTick() {
+  const t = $('#runTime'); if (t && st.v && st.v.now) t.textContent = mmss(seconds());
+  const w = st.want;   // ended with the internet out: the problems still come, from what was last known
+  if (w && w.mode === 'over' && Date.now() - w.since > 3500 && st.v && current(w.key) && runOf(w.key)) buildGo(w.key);
+}
+
+/* The pages behind a start slide: problem 1, its answer, problem 2, its answer, and so on. */
+let build = null, broke = '';
+function dropGo(key) {
+  if (build && build.key === key) build = null;
+  const list = goPages(key);
+  if (!list.length) return;
+  if (list.includes(B.current())) B.showInActive(runOf(key) || S.captures.find(c => !list.includes(c)) || null);
+  for (const c of list) B.deleteCapture(c, true);
+}
+const sign = j => [j.item, +j.shown, j.pct, j.common, j.prompt, j.answer, j.figure || j.line ? 1 : 0, j.graph || ''].join('|');
+function buildGo(key) {
+  const v = st.v, jobs = v.problems.flatMap(p => [jobOf(v, p, false), jobOf(v, p, true)]), sig = jobs.map(sign).join('\n'), pages = goPages(key);
+  if (!jobs.length || broke === sig || (build && build.key === key && build.sig === sig)) return;
+  if (pages.length === jobs.length && pages.every((c, i) => c.meta.sig === sign(jobs[i]))) return;   // all there
+  const run = runOf(key), me = (build = { key, sig });
+  const going = () => build === me && S.captures.includes(run);
+  putting = putting.then(async () => {
+    let after = run;
+    for (const job of jobs) {
+      if (!going()) return;
+      const was = goPages(key).find(c => c.meta.item === job.item && c.meta.shown === job.shown);
+      if (was && was.meta.sig === sign(job)) { after = was; continue; }
+      const pic = await picture(job), c = document.createElement('canvas');
+      drawOver(c, job, pic);
+      if (!going()) return;
+      const cap = await B.addPage(c, c.width, c.height, { kind: 'slide', maxEdge: B.SLIDE_EDGE, after, deck: run.deck || null, strokes: was ? was.strokes.slice() : [],
+        meta: { ph: run.meta.ph, title: `${big(label(v))}, ${job.shown ? 'answer' : 'problem'} ${job.item}`, go: key, item: job.item, shown: job.shown, last: job.item === v.total && job.shown, sig: sign(job) } });
+      c.width = c.height = 0;
+      if (!going()) { B.deleteCapture(cap, true); return; }
+      if (was) { if (B.current() === was) B.showInActive(cap); B.deleteCapture(was, true); }
+      after = cap;
+      if (job.item === 1) { B.refreshTray(); bar(); }
+    }
+    if (build === me) build = null;
+  }).catch(e => { console.error(e); if (build === me) build = null; broke = sig; toast('Could not make the problem slides. Go over it in Mission Control still works.', 4000); }).then(() => { B.refreshTray(); draw(); });
+}
+// Mission Control asked for a problem: the deck turns to it, once it is there.
+function showGo(key, item, shown) {
+  if (!goPage()) st.back = B.current();
+  const find = () => goPages(key).find(c => c.meta.item === item && c.meta.shown === shown);
+  if (find()) { B.showInActive(find()); return; }
+  deckSync();
+  const t0 = Date.now(), look = () => { if (find()) { B.showInActive(find()); draw(); } else if (Date.now() - t0 < 6000 && st.v && keyOf(st.v.now) === key && mode() === 'over') setTimeout(look, 150); };
+  look();
+}
+
+/* Another page is up. */
+let telling = 0, lastPage = null;
+function turned() {
+  const c = B.current();
+  if (c === lastPage) return;
+  lastPage = c;
+  const g = meta(c);
+  if (g.go) {
+    if (g.shown) carryInk(c);
+    clearTimeout(telling);   // going quickly through the pages sends only where it stops
+    telling = setTimeout(() => {
+      if (B.current() !== c || !current(g.go) || mode() !== 'over') return;
+      const n = st.v.now;
+      if (n.item === g.item && !!n.shown === !!g.shown && !queue.some(q => q.body.action === 'class_board')) return;
+      n.item = g.item; n.shown = g.shown;
+      for (let i = queue.length - 1; i > 0; i--) if (queue[i].body.action === 'class_board') queue.splice(i, 1);
+      send({ body: { action: 'class_board', item: g.item, shown: g.shown } });
+    }, 300);
+  }
+  if (st.on && g.run && App.known && !sending) beat(Date.now() - st.at > 3000 ? 50 : 0);
+  if (st.open) draw(); else bar();
+}
+// What was written on the problem is on its answer too, the first time it is turned to and whenever there is more.
+const carried = new WeakSet();
+function carryInk(c) {
+  const q = goPages(c.meta.go).find(k => k.meta.item === c.meta.item && !k.meta.shown);
+  if (!q || (c.strokes.length && !c.strokes.some(s => carried.has(s)))) return;
+  const more = q.strokes.filter(s => !carried.has(s) && !c.strokes.includes(s));
+  if (!more.length) return;
+  more.forEach(s => carried.add(s));
+  B.addInk(c, more);
+}
+
+/* The bar over the slides, on this iPad only. */
+function bar() {
+  const el = $('#runBar'), c = B.current(), run = st.on && meta(c).run, go_ = st.on && meta(c).go;
+  const h = run ? startBar(run) : go_ ? goBar(c.meta) : '';
+  el.hidden = !h;
+  if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; }
+}
+const btn = (act, text, kind) => `<button data-m="${act}"${kind ? ` class="${kind}"` : ''}>${text}</button>`;
+const offline = () => (st.want && st.want.tries ? "No internet. Their screens haven't changed yet, and I'm still trying." : '');
+const undoBtn = () => (undoLive() ? btn('undo', 'Undo') : '');
+function startBar(run) {
+  const name = NAME[run.kind], c = cls(), v = st.v;
+  if (!App.known || st.login) return `<span>Sign in once to start the ${name} here.</span>${btn('open', 'Sign in', 'go')}`;
+  if (!st.list || !v) return st.list && (!c || !c.on) ? `<span>Class mode is off.</span>${btn('open', 'Open Mission Control')}` : st.err ? `<span>Can't reach the practice app. Your slides still work.</span>${btn('again', 'Try now')}` : '<span>Getting your class…</span>';
+  if (c.course !== run.course) return `<span>Mission Control is on ${esc(c.label)}.</span>${btn('open', 'Change class')}`;
+  const s = stateOf(run.key), busy = st.want ? (offline() || 'Sending…') : '', note = t => `<span${offline() ? ' class="warn"' : ''}>${busy || t}</span>`;
+  if (s === 'ready') return `${note(`${esc(c.label)}: <b>${v.here.length}</b> signed in`)}${undoBtn()}${btn('start', `Start the ${name}`, 'go')}`;
+  if (s === 'open') return `${undoBtn()}${btn('finish', `End the ${name}`, 'stop')}${btn('pause', 'Pause')}${note(`<b>${v.finished}</b> of ${v.here.length} finished, <b id="runTime">${mmss(seconds())}</b>`)}`;
+  if (s === 'paused') return `${btn('finish', `End the ${name}`, 'stop')}${btn('start', 'Go on', 'go')}${note('Their screens are paused.')}`;
+  const first = goPages(run.key)[0];
+  return `${note(undoLive() ? esc(v.now.undo.text) : `The ${name} is closed.`)}${undoBtn()}${btn('start', 'Reopen')}${practice()}${first ? btn('first', 'Problem 1 →', 'go') : '<span>Getting the problems…</span>'}`;
+}
+const practice = () => (['over', 'eyes'].includes(mode()) ? btn('toPractice', 'Practice') : mode() === 'practice' ? '<span>They are in practice.</span>' : '');
+function goBar(g) {
+  const live_ = st.v && current(g.go), paper = g.last && /^cyu:/.test(g.go) && paperEnd(), text = offline() || (live_ && mode() === 'over' ? g.shown ? `Their screens show the answer to problem ${g.item}.` : `Their screens show what they wrote for problem ${g.item}.` : '');
+  const h = `${text ? `<span${offline() ? ' class="warn"' : ''}>${text}</span>` : ''}${live_ ? undoBtn() + practice() : ''}${paper ? btn('skipPaper', 'Skip the paper CYU →') : ''}`;
+  return h;
+}
+// The paper CYU's slides come right after; this is the first slide behind them.
+function paperEnd() {
+  const i = S.captures.indexOf(B.current()), next = S.captures[i + 1];
+  return next && meta(next).ph === 'check' ? S.captures.slice(i + 1).find(c => meta(c).ph !== 'check') || null : null;
+}
+const press = m => { const run = meta(B.current()).run; if (run) go(m === 'start' ? (run.kind === 'pod' ? 'pod' : 'cyu') : m, m === 'start' && run.ready ? run.ready : undefined, { slide: true, lesson: run.lesson }); };
+Object.assign(DO, {
+  open: show, start() { press('start'); }, finish() { press('over'); }, pause() { press('eyes'); },
+  toPractice() { const k = meta(B.current()); go('practice', undefined, { slide: true, lesson: k.run && k.run.lesson }); },
+  first() { const c = goPages(meta(B.current()).run.key)[0]; if (c) B.showInActive(c); }, skipPaper() { const c = paperEnd(); if (c) B.showInActive(c); },
+});
 
 /* ------------------------------------------------------------------ sheets */
 const layer = h => { $('#mcLayer').innerHTML = `<div class="msheet" data-m="shut"><div class="mcard" role="dialog" aria-modal="true">${h}</div></div>`; };
@@ -510,9 +779,9 @@ function live() {
     <div class="box"><h4>Each problem</h4><div class="scr prs${v.total > 4 ? ' eight' : ''}">${v.problems.map(p => `<div class="pr"><span>${p.item}. ${esc(p.name)}</span><b>${p.n ? p.pct + '%' : ''}</b><span class="tr${p.pct < 60 ? ' lo' : ''}"><i style="width:${p.pct || 0}%"></i></span>${p.common && p.common.n > 1 ? `<small>${p.common.n} ${v.now.task === 'cyu' ? 'made the same mistake, like' : 'wrote'} ${html(p.common.text)}</small>` : ''}</div>`).join('')}</div><p class="quiet foot">Percent right on the first try, so far</p></div></div>`;
 }
 function over() {
-  const v = st.v, n = v.now, up = !!own() && B.current() === own();
-  return `<div class="low over"><div class="ov${v.problems.length > 4 ? ' eight' : ''}">${v.problems.map(p => { const on = up && n.item === p.item; return `<button class="oc${on ? ' on' : ''}" data-m="item:${p.item}"><span>${p.item}. ${esc(p.name)}</span><b>${p.n ? p.pct + '%' : 'None'}</b><div class="c">${shared(p) ? `Common wrong answer<strong>${html(shared(p))}</strong>` : p.n ? (p.pct === 100 ? 'Nobody missed it' : 'No shared mistake') : 'Nobody answered it'}</div><em>${on ? 'On the board' : p.n && p.pct >= 90 ? 'You could skip this' : 'Tap to show'}</em></button>`; }).join('')}</div>
-    <div class="acts"><button class="act go" data-m="answer"${up ? '' : ' disabled'}>${n.shown ? 'Hide the answer' : 'Show the answer'}</button>${up ? '<button class="act" data-m="down">Put my slide back up</button>' : '<button class="act" data-m="back">Put the results back up</button>'}</div></div>`;
+  const v = st.v, n = v.now, g = goPage(), deck = g && g.meta.go === keyOf(n), up = deck || (!!own() && B.current() === own()), item = deck ? g.meta.item : n.item, shown = deck ? g.meta.shown : n.shown;
+  return `<div class="low over"><div class="ov${v.problems.length > 4 ? ' eight' : ''}">${v.problems.map(p => { const on = up && item === p.item; return `<button class="oc${on ? ' on' : ''}" data-m="item:${p.item}"><span>${p.item}. ${esc(p.name)}</span><b>${p.n ? p.pct + '%' : 'None'}</b><div class="c">${shared(p) ? `Common wrong answer<strong>${html(shared(p))}</strong>` : p.n ? (p.pct === 100 ? 'Nobody missed it' : 'No shared mistake') : 'Nobody answered it'}</div><em>${on ? 'On the board' : p.n && p.pct >= 90 ? 'You could skip this' : 'Tap to show'}</em></button>`; }).join('')}</div>
+    <div class="acts"><button class="act go" data-m="answer"${up ? '' : ' disabled'}>${shown ? 'Hide the answer' : 'Show the answer'}</button>${up ? '<button class="act" data-m="down">Put my slide back up</button>' : '<button class="act" data-m="back">Put the results back up</button>'}</div></div>`;
 }
 function three() {
   const v = st.v, g = v.groups, t = label(v), fix = v.problems.map(p => [p, g.fix.filter(x => x.item === p.item)]).filter(([, l]) => l.length).sort((a, b) => b[1].length - a[1].length);
@@ -556,7 +825,7 @@ function lower() {
 const mission = $('#mission');
 let held = 0, lastHtml = '';
 function draw() {
-  badge();
+  badge(); deckSync();
   if (!st.open) return;
   if (held) return;   // a press is under way: don't swap the button out from under it
   const picking = document.activeElement;   // a list that is open would close if it were drawn again
@@ -584,6 +853,7 @@ function badge() {
 setInterval(() => {
   const t = $('#mcTime'); if (t && st.v) t.textContent = mmss(seconds());
   if (st.undoAt && st.undoAt < Date.now()) { st.undoAt = 0; draw(); }
+  deckTick();
 }, 500);
 
 function show() { if (!st.on) return; st.open = true; $('#mission').hidden = false; lastHtml = ''; draw(); st.list ? refresh() : load(); }
@@ -594,7 +864,7 @@ function setOn(on) {
   $('#mcBtn').hidden = !on;
   $('#mcLabel').textContent = 'Mission Control: ' + (on ? 'on' : 'off');
   $('#mcSwitch').classList.toggle('on', on);
-  badge();
+  badge(); deckSync();
 }
 
 /* ------------------------------------------------------------------ presses */
@@ -626,6 +896,8 @@ $('#mcLayer').addEventListener('paste', e => {
   e.preventDefault();
   takeNames(e.clipboardData ? e.clipboardData.getData('text/plain') : '');
 });
+// The buttons over the slides change under the finger: a second tap in a hurry is not a press of the next one.
+if (DECK) $('#runBar').addEventListener('click', e => { if (Date.now() - st.tapped < 700) { e.stopPropagation(); return; } if (e.target.closest('button')) st.tapped = Date.now(); }, true);
 $('#mcBtn').addEventListener('click', show);
 $('#mcSwitch').addEventListener('click', () => {
   B.closeMenus(); setOn(!st.on);
@@ -636,7 +908,19 @@ document.addEventListener('visibilitychange', () => {   // away: no names left s
 });
 window.addEventListener('online', () => { if (st.on && st.v) refresh(); });
 
-setOn(st.on);
+const begin = () => {
+setOn(TRY || st.on);
+if (DECK) {
+  B.Hooks.page = turned;
+  B.Hooks.deck = () => {
+    st.lesson = ''; st.back = null;
+    if (!st.on) return;
+    if (App.known && !st.login) (st.list ? refresh : load)(); else if ((fromDeck() || {}).course === 'accel') toast('Sign in to Mission Control to use the POD and CYU slides.', 4500);
+    deckSync();
+  };
+}
 // BoardCam opens on the slides. If a class is going, the button says so within a few seconds.
-B.ready.then(() => { if (st.on && App.known) load(); });
+B.ready.then(async () => { if (TRY) await window.BoardTry.deck(B); if (st.on && App.known) load(); if (DECK) turned(); });
+};
+if (TRY) { const s = document.createElement('script'); s.src = 'try.js'; s.onload = begin; document.head.append(s); } else begin();
 })();

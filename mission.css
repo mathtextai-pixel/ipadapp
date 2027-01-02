@@ -109,3 +109,10 @@ body.board #mission, body.board #mcLayer { display: none !important; }
 #mission .mk.eight { gap: 3px; } #mission .mk.eight i { width: 19px; height: 19px; font-size: 12px; border-radius: 5px; } #mission .every .mk.eight { gap: 2px; } #mission .every .mk.eight i { width: 16px; height: 18px; font-size: 11px; border-radius: 4px; }
 #mission .prs.eight { gap: 7px; } #mission .prs.eight .pr { font-size: 16px; gap: 2px 10px; line-height: 1.2; } #mission .prs.eight .pr .tr { height: 8px; } #mission .prs.eight .pr small { font-size: 14px; }
 @media (max-width: 1000px) { #mission .pre button { flex-wrap: wrap; gap: 2px 12px; } }
+/* ---------- the buttons of a start slide, over the slides on the iPad only ---------- */
+#runBar { position: absolute; z-index: 3; left: 50%; bottom: 10px; transform: translateX(-50%); max-width: calc(100% - 196px); width: max-content; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; padding: 8px 10px; border-radius: 18px; background: rgba(20, 20, 20, .92); box-shadow: 0 4px 18px rgba(0, 0, 0, .35); color: #eee; font-size: 17px; line-height: 1.25; }
+#runBar span { padding: 0 8px; font-variant-numeric: tabular-nums; } #runBar span.warn { color: #ffd866; }
+#runBar button { border: 0; border-radius: 12px; height: 50px; padding: 0 18px; background: #444; color: #fff; font-size: 17px; font-weight: 700; white-space: nowrap; }
+#runBar button.go { background: #1f7a45; } #runBar button.stop { background: #b42318; } #runBar button:active { filter: brightness(1.25); }
+body.tray-auto.tray-open #runBar { bottom: calc(96px + env(safe-area-inset-bottom)); }
+body.board #runBar { display: none !important; }
