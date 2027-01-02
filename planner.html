@@ -118,7 +118,7 @@ if (location.hash.length > 1) {
 let BOOT = { week: '', courses: [], days: [], today: '' };
 const COLOURS = ['var(--m6)', 'var(--acc)', 'var(--accent)'];
 const $ = s => document.querySelector(s);
-let week = BOOT.week, lessons = [], cells = {}, warm = {}, suggest = {}, before = {}, settings = {}, pending = 0, loadSeq = 0;
+let week = BOOT.week, lessons = [], cells = {}, warm = {}, suggest = {}, before = {}, asked = {}, settings = {}, pending = 0, loadSeq = 0;
 const timers = {};
 
 const run = async (fn, ...args) => {
@@ -197,6 +197,7 @@ function linksText(l) {   // the class games (Jeopardy, relay race) are run by t
 // student app is started from BoardCam, so it has no tick. A day with nothing planned shows nothing.
 const DAY_OFF = /no school|day off|\boff\b|holiday|break|in-?service|snow day|closed/i;
 function warmRow(k, cell) {
+  if (asked[k]) return '<div class="warm"><span class="none">Checking the puzzle and POD…</span></div>';
   const w = warm[k] || {}, note = String(cell.note || '').trim();
   const school = cell.lesson || cell.type || (note && !DAY_OFF.test(note));
   const box = (what, label, on, tip) => '<label title="' + esc(tip) + '"><input type="checkbox" data-w="' + what + '"' + (on !== false ? ' checked' : '') + '> ' + label + '</label>';
@@ -266,7 +267,7 @@ async function load() {
   try {
     const r = await run('plannerLoad', week);
     if (seq !== loadSeq) return;
-    lessons = r.lessons; cells = r.cells; warm = r.warm || {}; suggest = r.suggest || {}; before = r.before || {}; settings = r.settings || {};
+    asked = {}; lessons = r.lessons; cells = r.cells; warm = r.warm || {}; suggest = r.suggest || {}; before = r.before || {}; settings = r.settings || {};
     $('#sheet').href = r.sheetUrl;
     $('#warn').hidden = !r.warn;
     $('#warn').textContent = r.warn || '';
@@ -315,17 +316,24 @@ $('#grid').addEventListener('click', async e => {
   b.disabled = false;
 });
 
-function save(ci, d, now) {
+// one save at a time, in order, so that the last answer is the one that knows the whole plan. `moved`: another lesson or kind
+// of day, so what is ready for it has to be looked up again
+let line = Promise.resolve();
+function save(ci, d, now, moved) {
   const c = BOOT.courses[ci], k = c.name + '|' + d, w = week;
+  if (moved) { asked[k] = true; twoRows(); }
   clearTimeout(timers[w + k]);
-  timers[w + k] = setTimeout(async () => {
-    const cell = cells[k] || { lesson: '', note: '' };
+  timers[w + k] = setTimeout(() => {
+    const cell = Object.assign({ lesson: '', note: '' }, cells[k]);
     pending++; status('Saving…');
+    line = line.then(() => send(c, d, k, w, cell));
+  }, now ? 0 : 700);
+}
+async function send(c, d, k, w, cell) {
     try { const r = await run('plannerSave', w, d, c.name, cell.lesson, cell.note, cell.puzzle !== false, cell.pod !== false, cell.hw || '', cell.type || '', cell.directions || '', cell.file || '', cell.picks || '');
       pending--; if (!pending) status('Saved');
-      if (r && w === week && (r.suggest || r.warm)) { suggest = r.suggest || suggest; warm = r.warm || warm; twoRows(); } }
-    catch (e) { pending--; status(/Drive link/.test(e && e.message) ? e.message : 'Not saved. Check your connection and change it again.', true); }
-  }, now ? 0 : 700);
+      if (w === week) { delete asked[k]; if (r) { suggest = r.suggest || suggest; warm = r.warm || warm; } twoRows(); } }
+    catch (e) { pending--; if (w === week) { delete asked[k]; twoRows(); } status(/Drive link/.test(e && e.message) ? e.message : 'Not saved. Check your connection and change it again.', true); }
 }
 
 // the lesson planned last before a day, for a class
@@ -354,8 +362,7 @@ $('#grid').addEventListener('change', e => {
   td.classList.toggle('test', type === 'test'); td.classList.toggle('special', type === 'special');
   td.querySelector('[data-note]').placeholder = notePh(type);
   td.querySelector('.info').innerHTML = info(type ? '' : e.target.value);
-  twoRows();
-  save(ci, d, true);
+  save(ci, d, true, true);
 });
 $('#grid').addEventListener('input', e => {
   const td = e.target.closest('td.cell');
@@ -409,7 +416,7 @@ $('#grid').addEventListener('click', e => {
     if (at < 0 || at + 1 >= list.length || cell.note || cell.type) continue;   // a day with a note (quiz, half day) is left alone
     at++;
     cells[k] = Object.assign({}, cell, { lesson: list[at].id, note: '' });
-    save(ci, d, true);
+    save(ci, d, true, true);
     changed++;
   }
   if (changed) render();
