@@ -33,6 +33,9 @@ const S = {
   trayAuto: localStorage.getItem('bc.trayAuto') !== '0',   // page strip hides itself, on by default
 };
 
+// Mission Control listens here: another page is showing (page), another deck was opened (deck).
+const Hooks = { page: null, deck: null };
+
 /* ----------------------------------------------------------- board link
  * The native iPad app shows a second copy of this page on the Apple TV / board
  * (opened with ?board=1). That copy has no controls: it just follows the main one.
@@ -309,7 +312,7 @@ async function addPage(src, sw, sh, o = {}) {
   freeCanvas(c);
   const cap = makeCap({
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-    num: S.nextNum++, kind: o.kind || 'photo', page: o.page || null, blob, w, h, thumb, meta: o.meta || null, strokes: o.strokes || [],
+    num: S.nextNum++, kind: o.kind || 'photo', page: o.page || null, blob, w, h, thumb, meta: o.meta || null, deck: o.deck || null, strokes: o.strokes || [],
   });
   insertCap(cap, o.after === undefined ? activePane().cap : o.after);
   if (cap.strokes.length) DB.putInk(cap);
@@ -522,6 +525,7 @@ async function openPdf(file, teacherFile, pre, post, open, after) {
     if (pick === 'new') clearAll();
   }
   busy('Opening slides…');
+  S.opening = true;   // Mission Control waits with its start slides until every page is in
   let count = 0, first = null, task = null;
   const added = [], warm = [];
   const deck = Date.now().toString(36);
@@ -691,7 +695,8 @@ async function openPdf(file, teacherFile, pre, post, open, after) {
     if (task) task.destroy().catch(() => {});
     busy(null);
   }
-  if (first && file) { try { localStorage.setItem('bc.deckName', file.name); } catch (_) {} }   // Mission Control reads the lesson from it
+  // Mission Control reads the lesson from the name, and finds these pages by the number
+  if (first && file) { try { localStorage.setItem('bc.deckName', file.name); localStorage.setItem('bc.deckId', deck); } catch (_) {} }
   if (first) {
     if (S.split) toggleSplit();
     showInActive(first);
@@ -700,6 +705,8 @@ async function openPdf(file, teacherFile, pre, post, open, after) {
   }
   renderTray();
   updateButtons();
+  S.opening = false;
+  if (first && Hooks.deck) Hooks.deck();
   return first;
 }
 
@@ -732,6 +739,9 @@ function drawStroke(c, st, live) {
   c.stroke();
   c.restore();
 }
+
+// A start slide (POD, CYU, pre-skills check) shows how many have finished, as it changes. See run.js.
+function paintRun(c, cap) { if (cap.meta && cap.meta.run && window.RunSlide) window.RunSlide.paint(c, cap.w, cap.h, cap.meta.run); }
 
 function drawStrokes(c, strokes) { for (const st of strokes) drawStroke(c, st, false); }
 
@@ -884,6 +894,7 @@ class Pane {
     this.slideDx = 0;
     this.anim = null;           // drop any slide still gliding
     this.cap = cap;
+    if (Hooks.page) setTimeout(Hooks.page, 0);
     this.el.classList.toggle('has', !!cap);
     this.fit();
     this.render();
@@ -922,6 +933,7 @@ class Pane {
     const t = cap.timg;
     const im = cap.img || (t.complete && t.naturalWidth ? t : null);
     if (im) c.drawImage(im, 0, 0, cap.w, cap.h);
+    paintRun(c, cap);
     drawStrokes(c, cap.strokes);
   }
   renderLive() {
@@ -1422,6 +1434,8 @@ function postState() {
   lastStateJson = json;
   Link.post(m);
 }
+function postRun() { Link.post({ t: 'run', now: window.RunSlide.now }); }   // counts for the start slides, nothing else
+function setRun(now) { window.RunSlide.now = now; panes.forEach(p => p.cap && p.cap.meta && p.cap.meta.run && p.requestRender()); postRun(); }
 function pagesChanged() { if (!IS_BOARD) Link.post({ t: 'pages' }); }
 
 /* ----------------------------------------------- board link: board side */
@@ -1437,6 +1451,7 @@ const Board = {
     else if (m.t === 'pages') { clearTimeout(this.timer); this.timer = setTimeout(() => this.reload(), 120); }
     else if (m.t === 'live' && panes[m.i]) panes[m.i].remoteLiveStroke(m);
     else if (m.t === 'laser' && panes[m.i]) panes[m.i].remoteLaser(m);
+    else if (m.t === 'run') { window.RunSlide.now = m.now || {}; panes.forEach(p => p.cap && p.cap.meta && p.cap.meta.run && p.requestRender()); }
     else if (m.t === 'timer') { Timer.end = m.end; Timer.held = m.held || 0; Timer.run(); }
   },
 
@@ -1485,11 +1500,12 @@ const Board = {
             old.delete(r.id);
             o.order = pos(r);
             o.answer = r.answer || null;
+            o.meta = r.meta || null;
             return o;
           }
           return makeCap({
             id: r.id, num: r.num, order: pos(r), kind: r.kind || 'photo', page: r.page || null,
-            blob: r.blob, w: r.w, h: r.h, thumb: r.thumb, answer: r.answer || null,
+            blob: r.blob, w: r.w, h: r.h, thumb: r.thumb, answer: r.answer || null, meta: r.meta || null,
             strokes: this.ink.get(r.id) || data.ink.get(r.id) || [],
           });
         });
@@ -1745,8 +1761,9 @@ function keepSlidesOnly() {
   if (S.split) toggleSplit();
   const slides = [];
   for (const c of S.captures) {
-    if (c.kind === 'slide') { c.strokes = []; c.undo = []; if (c.showAns) { c.showAns = false; releaseImg(c); } slides.push(c); }
-    else { c.dead = true; releaseImg(c); DB.delCap(c.id); }
+    if (c.kind === 'slide' && !(c.meta && (c.meta.go || c.meta.mc))) {   // the last class's results go too
+      c.strokes = []; c.undo = []; if (c.showAns) { c.showAns = false; releaseImg(c); } slides.push(c);
+    } else { c.dead = true; releaseImg(c); DB.delCap(c.id); }
   }
   DB.clearInk().then(pagesChanged);
   S.captures = slides;
@@ -1889,6 +1906,7 @@ function capCanvas(cap, scale = 1) {
   x.scale(scale, scale);
   x.fillStyle = '#fff'; x.fillRect(0, 0, cap.w, cap.h);
   x.drawImage(cap.img, 0, 0, cap.w, cap.h);
+  paintRun(x, cap);
   drawStrokes(x, cap.strokes);
   return c;
 }
@@ -1912,6 +1930,7 @@ function sideBySideCanvas(a, b) {
     x.translate(ox, 0);
     x.scale(H / cap.h, H / cap.h);
     x.drawImage(cap.img, 0, 0, cap.w, cap.h);
+    paintRun(x, cap);
     drawStrokes(x, cap.strokes);
     x.restore();
   }
@@ -2021,7 +2040,7 @@ const Save = {
  * the board copy has no such column, and the notes are not part of the page picture.
  * Careful: plain screen mirroring shows the whole iPad screen, notes included.
  */
-const PHASES = [['open', 'Today', '#1f2937'], ['warm', 'Warm-up', '#a3325a'], ['test', 'Test', '#b42318'], ['special', 'Activity', '#7b3fa0'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569'], ['extra', 'Activity', '#7b3fa0'], ['done', 'Finished', '#0f7b6c'], ['hw', 'Homework', '#8a5a00']];
+const PHASES = [['open', 'Today', '#1f2937'], ['warm', 'Warm-up', '#a3325a'], ['ready', 'Pre-skills', '#0f7b6c'], ['pod', 'POD', '#7b3fa0'], ['test', 'Test', '#b42318'], ['special', 'Activity', '#7b3fa0'], ['launch', 'Launch', '#7b3fa0'], ['boards', 'Boards', '#0f7b6c'], ['notes', 'Notes', '#b5610f'], ['cyu', 'CYU', '#1e63c4'], ['check', 'Check', '#1e5fa8'], ['book', 'Book', '#475569'], ['extra', 'Activity', '#7b3fa0'], ['done', 'Finished', '#0f7b6c'], ['hw', 'Homework', '#8a5a00']];
 const Teach = {
   on: localStorage.getItem('bc.teach') !== '0',
   url: null, shown: undefined, sig: '',
@@ -2541,6 +2560,7 @@ if (IS_BOARD) {
   Link.on(m => {
     if (m.t !== 'hello') return;
     if (Timer.end || Timer.held) Timer.post();
+    postRun();
     panes.forEach(p => (p.sentInk = null));
     lastStateJson = '';
     pagesChanged();
@@ -2552,7 +2572,7 @@ if (IS_BOARD) {
   renderTray();
   const ready = restore();
   // what Mission Control (mission.js) uses; it stays off until it is switched on under More
-  window.BoardCam = { S, Week, Teach, Timer, toast, openMenu, closeMenus, doAct, addPage, deleteCapture, showInActive, drawTextSlide,
+  window.BoardCam = { S, Hooks, setRun, addInk(cap, strokes) { cap.strokes.push(...strokes); saveCapSoon(cap); renderCap(cap); updateButtons(); }, refreshTray() { renderTray(); updateButtons(); }, Week, Teach, Timer, toast, openMenu, closeMenus, doAct, addPage, deleteCapture, showInActive, drawTextSlide,
     ready, isNative: !!NATIVE, SLIDE_EDGE, current: () => activePane().cap || null, deckName: () => { try { return localStorage.getItem('bc.deckName') || ''; } catch (_) { return ''; } } };
 }
 })();
