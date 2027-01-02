@@ -302,7 +302,7 @@ function putUp(item, shown) {
 }
 
 /* ------------------------------------------------------------------- names
- * A teacher's own list of which code is which student, copied from their school Google Sheet and
+ * A teacher's own list of which animal is which student, copied from their school Google Sheet and
  * pasted here once. It is kept in BoardCam's own storage on this iPad until it is erased or
  * replaced, and it is never sent, logged or drawn on a board page. Names show only after a tap,
  * and hide again by themselves.
@@ -316,22 +316,28 @@ const Names = (() => {
   const keeps = B.isNative || navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   let saved = false;
   if (keeps) { const k = store.get('names', null); if (k && Array.isArray(k.list) && k.list.length) { map = new Map(k.list); at = k.at; saved = true; } }
-  // Sheets can drop the zero from 04. A whole code such as OTTER-241 is kept as its animal, which is what the results show.
-  const key = c => String(c).trim().toUpperCase().replace(/^([A-Z]{2,12})-?\d{3}$/, '$1').replace(/^0+(?=.)/, '');
+  // Only the animal is kept, which is what the results show. An animal with its PIN in the same box loses the PIN here.
+  const key = c => String(c).trim().toUpperCase().replace(/^([A-Z]{2,12})[\s-]*\d{3,4}$/, '$1').replace(/^0+(?=.)/, '');
+  // One line of the sheet: the animal, then the name. A column of numbers, such as the PINs, is passed over and never kept.
+  const pair = line => {
+    const cells = (line.includes('\t') ? line.split('\t') : line.replace(/^([^,]*),\s*\d+\s*,/, '$1,').split(/,(.*)/)).map(x => (x || '').trim()).filter(Boolean);
+    const words = cells.filter(x => !/^[\d\s-]+$/.test(x));
+    return words.length > 1 ? words : words.length && /^\d{1,3}$/.test(cells[0]) ? cells : [];   // a class by number: 04, then the name
+  };
   return {
     get have() { return map ? map.size : 0; }, get on() { return on; }, get saved() { return saved; }, get at() { return at; }, keeps,
-    // two columns, code then name, as Google Sheets copies them. Answers what is wrong, or ''.
+    // the animal and name columns, as Google Sheets copies them. Answers what is wrong, or ''.
     read(text) {
       const m = new Map();
       let twice = 0;
       for (const line of String(text).split(/\r?\n/)) {
-        const [c, n] = (line.includes('\t') ? line.split('\t') : line.split(/,(.*)/)).map(x => (x || '').trim());   // more columns are ignored
-        if (!c || !n || !/^[a-z0-9-]{1,12}$/i.test(c) || /^(code|id)$/i.test(c)) continue;
+        const [c, n] = pair(line);   // more columns are ignored
+        if (!c || !n || !/^[A-Z0-9-]{1,12}$/.test(key(c)) || /^(animal|code|id|pin)$/i.test(c)) continue;
         if (m.has(key(c)) && m.get(key(c)) !== n.slice(0, 40)) twice++;
         m.set(key(c), n.slice(0, 40));
       }
-      if (!m.size) return 'No codes and names found. Copy the Code and Name columns together, then paste.';
-      if (twice) return 'The same code is on two different names. Fix that in your sheet, then copy it again.';
+      if (!m.size) return 'No names found. Copy the animal and name columns together, then paste.';
+      if (twice) return 'The same animal is on two different names. Fix that in your sheet, then copy it again.';
       map = m; at = Date.now(); saved = false;
       if (keeps) {
         store.set('names', { at, list: [...m] });
@@ -751,10 +757,10 @@ function namesSheet(msg) {
   Names.hide();
   const n = Names.have, count = n + (n === 1 ? ' name' : ' names');
   layer(`<h3>${n ? 'Names on this iPad' : 'Names from your sheet'}</h3>
-    ${n ? `<p><strong>${count} ${Names.saved ? 'saved on this iPad' : 'in memory'}</strong>, pasted ${new Date(Names.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}. When your sheet changes, copy the Code and Name columns again and paste them here. The new list replaces this one.</p>` : '<p>In your school Google Sheet, select the Code and Name columns and copy them. Then paste them here.</p>'}
+    ${n ? `<p><strong>${count} ${Names.saved ? 'saved on this iPad' : 'in memory'}</strong>, pasted ${new Date(Names.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}. When your sheet changes, copy the animal and name columns again and paste them here. The new list replaces this one.</p>` : '<p>In your school Google Sheet, select the animal and name columns and copy them. Then paste them here. If a PIN column is between them, it is left out.</p>'}
     <p>${Names.keeps ? 'You paste once. The names are saved on this iPad, in BoardCam only, until you erase them. They are never sent anywhere. New class does not erase them. Keep a passcode on this iPad.' : 'In a browser tab the names are not saved, so they are gone when you close it. In the BoardCam app you paste them once.'}</p>
     ${msg ? `<p class="samp" role="alert">${esc(msg)}</p>` : ''}
-    <textarea id="mcPaste" rows="${n ? 3 : 6}" placeholder="Paste here" aria-label="Codes and names" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+    <textarea id="mcPaste" rows="${n ? 3 : 6}" placeholder="Paste here" aria-label="Animals and names" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
     <div class="mtwo"><button class="btn primary" data-m="useNames">Use these names</button>${n ? '<button class="btn" data-m="erase">Erase names</button>' : ''}<button class="btn" data-m="shut">Close</button></div>`);
 }
 function takeNames(text) {
@@ -771,7 +777,7 @@ async function points(day) {
   try { r = await App.ask(Object.assign({ action: 'class_scores', class_id: st.cls }, day ? { day } : {})); } catch (e) { layer(`<h3>POD points</h3><p>Could not reach the practice app. Check the Wi-Fi and try again.</p><div class="mtwo"><button class="btn" data-m="shut">Close</button></div>`); return; }
   const at = d => new Date(d + 'T12:00:00Z'), say = (d, o) => at(d).toLocaleDateString('en-US', Object.assign({ timeZone: 'UTC' }, o)), move = (d, n) => new Date(+at(d) + n * 86400000).toISOString().slice(0, 10);
   layer(`<h3>POD points, week of ${say(r.from, { month: 'long', day: 'numeric' })}</h3><div class="mtwo"><button class="btn" data-m="week:${move(r.from, -7)}">‹ Week before</button>${move(r.from, 7) <= r.now ? `<button class="btn" data-m="week:${move(r.from, 7)}">Next week ›</button>` : ''}<button class="btn" data-m="shut">Close</button></div>
-    ${r.days.length ? `<table class="pts"><tr><th>Code</th>${r.days.map(d => `<th>${say(d.day, { weekday: 'short' })}</th>`).join('')}<th>Week</th></tr>${r.students.map(s => `<tr><th>${esc(who(s.sid))}</th>${r.days.map(d => { const k = s.days.find(q => q.day === d.day); return `<td>${k && k.had ? k.right : '<small>not here</small>'}</td>`; }).join('')}<td><b>${s.of ? s.right + ' of ' + s.of : 'none'}</b></td></tr>`).join('')}</table><p>One point for each problem right on the first answer. A blank earns nothing.</p>` : '<p>No POD was given this week.</p>'}`);
+    ${r.days.length ? `<table class="pts"><tr><th>Animal</th>${r.days.map(d => `<th>${say(d.day, { weekday: 'short' })}</th>`).join('')}<th>Week</th></tr>${r.students.map(s => `<tr><th>${esc(who(s.sid))}</th>${r.days.map(d => { const k = s.days.find(q => q.day === d.day); return `<td>${k && k.had ? k.right : '<small>not here</small>'}</td>`; }).join('')}<td><b>${s.of ? s.right + ' of ' + s.of : 'none'}</b></td></tr>`).join('')}</table><p>One point for each problem right on the first answer. A blank earns nothing.</p>` : '<p>No POD was given this week.</p>'}`);
 }
 
 /* ------------------------------------------------------------------ drawing */

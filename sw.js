@@ -1,6 +1,6 @@
 // Caches the app itself (not photos) so BoardCam opens even if the Wi-Fi drops.
 // Network first, so updates pushed to GitHub show up the next time it opens online.
-const CACHE = 'boardcam-v33';
+const CACHE = 'boardcam-v34';
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './manifest.webmanifest', './fun.json', './mascot.js', './run.js', './figures.js', './mission.js', './mission.css',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',

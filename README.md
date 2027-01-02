@@ -15,7 +15,7 @@ sends the current page (with your markings) to Photos or Files.
 
 **Mission Control** (off until you turn it on under More) runs the students' screens in the practice
 app. It asks for the teacher login of that app and never keeps the password. A student is an animal
-code there; no name is in the app or in this repository. Results are held in memory only. The board
+there, and signs in with a PIN that BoardCam never gets; no name is in the app or in this repository. Results are held in memory only. The board
 gets a problem, a percent and a wrong answer that two or more students share, never who. Names pasted
 in from a teacher's own sheet are saved on that iPad only, in BoardCam's own storage (in a browser
 tab, in memory only), until **Erase names** or a new list. They are never sent, logged or drawn on

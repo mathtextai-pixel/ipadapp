@@ -33,7 +33,7 @@ function title(x, run, now) {
   const k = frame(x, run), n = (now && now.total) || run.total || 4;
   text(x, k.title, M, 470, run.kind === 'cyu' ? 156 : 190, 800, '#16181d');
   text(x, `${n} problems, on your own`, M + 6, 610, 92, 600, k.colour);
-  text(x, 'Open the practice app and sign in with your animal code.', M + 6, 760, 72, 400, '#3d4450');
+  text(x, 'Open the practice app and sign in with your animal and your PIN.', M + 6, 760, 72, 400, '#3d4450');
   if (now && now.here) { box(x, M, 1010, 760, 150, 75, k.soft); text(x, `${now.here} signed in`, M + 380, 1112, 80, 700, '#16181d', 'center'); }
 }
 function progress(x, run, now) {
