@@ -56,23 +56,33 @@
   }
 .warm{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;margin:4px 0}
 .warm label{display:flex;align-items:center;gap:3px;cursor:pointer}
-.warm label.none{color:#888}
-.warm i{font-style:normal;font-size:11px}
-@media print{.warm label.none{display:none}}
+.warm .none{color:#888} .warm .ready::before{content:'✓ ';font-weight:700;color:var(--m6)}
+@media print{.warm .none{display:none}}
 textarea.hw{min-height:2.6em;border-left:3px solid #8a5a00}
 td.cell.test{border-color:#b42318;box-shadow:inset 0 3px 0 #b42318} td.cell.special{border-color:#7b3fa0;box-shadow:inset 0 3px 0 #7b3fa0}
 .extra{display:none} td.cell.special .extra{display:block}
 td.cell.test .info,td.cell.special .info{display:none}
+/* Day 2: one practice block and one thinking block to pick */
+.two{display:none;margin:8px 0 6px} .two.on{display:block}
+.two fieldset{border:0;margin:0 0 8px;padding:0;min-width:0} .two legend{padding:0;font-size:12.5px;font-weight:700;color:#344054}
+.two button{display:block;width:100%;text-align:left;padding:7px 9px;margin-top:4px;font-size:13px;line-height:1.3;border-width:1.5px}
+.two button b{display:block;font-size:13.5px} .two button span{color:var(--muted);font-size:12px}
+.two button.use{border-color:var(--accent);background:#eaf2fb} .two button.picked{border-color:var(--accent);background:var(--accent);color:#fff} .two button.picked span{color:#dbe8f6}
+.two button i{font-style:normal;font-size:11.5px;font-weight:700;color:var(--accent)} .two button.picked i{color:#fff}
+.two button:disabled{opacity:1;background:#f4f5f8;border-style:dashed;color:var(--muted)}
+.two .now{margin:0 0 6px;font-size:12.5px;color:#344054} .two .now button{display:inline;width:auto;margin:0;padding:2px 8px;font-size:12px;border-radius:6px}
+.two button.cards{text-align:center;color:var(--accent);font-weight:700}
+@media print{.two .cards,.two button:not(.use):not(.picked),.two .now button{display:none}}
 textarea.files{min-height:2.2em;font-size:12px;border-left:3px solid #7b3fa0;white-space:pre;overflow-x:auto}
-#pods textarea{min-height:110px} #pods label{display:block;font-weight:700;font-size:14px;margin-top:10px}
-dialog#pods{border:0;border-radius:14px;padding:20px 22px;max-width:560px;width:calc(100% - 40px);box-shadow:0 20px 60px rgba(0,0,0,.3)}
-dialog#pods::backdrop{background:rgba(20,24,32,.45)}
-#pods h2{margin:0 0 10px;font-size:18px}
-#pods ul{margin:8px 0;padding-left:1.2em} #pods li.skip{color:#888}
-#pods .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
-#pods #podsGo{background:var(--accent);color:#fff;border-color:var(--accent)}
-#pods .small{font-size:13px;color:var(--muted)} #pods .bad{color:#8a1c12}
-#pods a.big{display:inline-block;margin-top:8px;padding:9px 14px;border-radius:9px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600}
+#box textarea{min-height:110px} #box label{display:block;font-weight:700;font-size:14px;margin-top:10px}
+dialog#box{border:0;border-radius:14px;padding:20px 22px;max-width:560px;width:calc(100% - 40px);box-shadow:0 20px 60px rgba(0,0,0,.3)}
+dialog#box::backdrop{background:rgba(20,24,32,.45)}
+#box h2{margin:0 0 10px;font-size:18px}
+#box ul{margin:8px 0;padding-left:1.2em} #box li.skip{color:#888}
+#box .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+#box #boxGo{background:var(--accent);color:#fff;border-color:var(--accent)}
+#box .small{font-size:13px;color:var(--muted)} #box .bad{color:#8a1c12}
+#box a.big{display:inline-block;margin-top:8px;padding:9px 14px;border-radius:9px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600}
 </style>
 </head>
 <body>
@@ -87,10 +97,11 @@ dialog#pods::backdrop{background:rgba(20,24,32,.45)}
   <button id="print">Print</button>
 </header>
 <div id="warn" hidden></div>
-<dialog id="pods"><h2 id="podsTitle"></h2><div id="podsBody"></div><div class="row"><button id="podsGo" hidden>Make these PODs</button><button id="podsClose">Close</button></div></dialog>
+<dialog id="box"><h2 id="boxTitle"></h2><div id="boxBody"></div><div class="row"><button id="boxGo" hidden>Save</button><button id="boxClose">Close</button></div></dialog>
 <main><table id="grid"></table></main>
 <footer>
   Lessons planned for the current week show up in BoardCam's <b>This week</b> button, grouped by class and in day order.
+  Puzzles and PODs are made for you, and they follow the lessons you plan.
   The plan is saved in <a id="sheet" target="_blank" rel="noopener">this Google Sheet</a>.
 </footer>
 
@@ -107,13 +118,13 @@ if (location.hash.length > 1) {
 let BOOT = { week: '', courses: [], days: [], today: '' };
 const COLOURS = ['var(--m6)', 'var(--acc)', 'var(--accent)'];
 const $ = s => document.querySelector(s);
-let week = BOOT.week, lessons = [], cells = {}, warm = {}, settings = {}, pending = 0, loadSeq = 0;
+let week = BOOT.week, lessons = [], cells = {}, warm = {}, suggest = {}, before = {}, asked = {}, settings = {}, pending = 0, loadSeq = 0;
 const timers = {};
 
 const run = async (fn, ...args) => {
   const u = new URL(LINK);
-  u.searchParams.set('do', { plannerLoad: 'load', plannerSave: 'save', plannerPods: 'pods', plannerSettings: 'settings', boot: 'boot' }[fn]);
-  const names = fn === 'plannerPods' ? ['course', 'week'] : fn === 'plannerSettings' ? ['course', 'finished', 'test'] : ['week', 'day', 'course', 'lesson', 'note', 'puzzle', 'pod', 'hw', 'type', 'directions', 'file'];
+  u.searchParams.set('do', { plannerLoad: 'load', plannerSave: 'save', plannerSettings: 'settings', plannerCards: 'cards', boot: 'boot' }[fn]);
+  const names = fn === 'plannerCards' ? ['name'] : fn === 'plannerSettings' ? ['course', 'finished', 'test'] : ['week', 'day', 'course', 'lesson', 'note', 'puzzle', 'pod', 'hw', 'type', 'directions', 'file', 'picks'];
   names.forEach((n, i) => { if (i < args.length) u.searchParams.set(n, String(args[i])); });
   const r = await fetch(u.href, { redirect: 'follow' });
   const j = await r.json();
@@ -182,13 +193,41 @@ function linksText(l) {   // the class games (Jeopardy, relay race) are run by t
     .map(x => x.name + (x.site ? ' (' + x.site + ')' : '') + ': ' + x.url)).join('\n');
 }
 
-// the day's visual puzzle and POD: a tick puts it in front of the lesson in BoardCam
+// the day's visual puzzle and POD, made for the planned lesson. A tick puts it in front of the lesson in BoardCam; a POD in the
+// student app is started from BoardCam, so it has no tick. A day with nothing planned shows nothing.
+const DAY_OFF = /no school|day off|\boff\b|holiday|break|in-?service|snow day|closed/i;
 function warmRow(k, cell) {
-  const w = warm[k] || {};
-  const box = (what, label, found, on) => '<label class="' + (found ? '' : 'none') + '" title="' + esc(found || 'None found for this date') + '">' +
-    '<input type="checkbox" data-w="' + what + '"' + (on !== false ? ' checked' : '') + '> ' + label + (found ? '' : ' <i>none yet</i>') + '</label>';
-  return '<div class="warm">' + box('puzzle', 'Puzzle', w.puzzle ? 'Visual puzzle found for this date' : '', cell.puzzle) +
-    box('pod', 'POD', w.pod ? w.pod + (w.key ? ' (with answer key)' : ' (no answer key found)') : '', cell.pod) + '</div>';
+  if (asked[k]) return '<div class="warm"><span class="none">Checking the puzzle and POD…</span></div>';
+  const w = warm[k] || {}, note = String(cell.note || '').trim();
+  const school = cell.lesson || cell.type || (note && !DAY_OFF.test(note));
+  const box = (what, label, on, tip) => '<label title="' + esc(tip) + '"><input type="checkbox" data-w="' + what + '"' + (on !== false ? ' checked' : '') + '> ' + label + '</label>';
+  const said = (cls, text, tip) => '<span class="' + cls + '" title="' + esc(tip) + '">' + esc(text) + '</span>';
+  const puzzle = w.puzzle ? box('puzzle', 'Puzzle ready', cell.puzzle, 'In front of the lesson in BoardCam. Untick it to leave it out.')
+    : school ? said('none', 'No puzzle yet', 'No puzzle has been made for this day') : '';
+  const pod = w.pod ? box('pod', 'POD ready', cell.pod, w.pod + (w.key ? ' (with answer key)' : ' (no answer key found)'))
+    : w.app ? said('ready', (w.app === 'POD' ? 'POD' : w.app) + ' ready', 'In the student app. Start it from BoardCam.')
+    : school ? said('none', 'No POD yet', 'No POD has been made for this class and day') : '';
+  return '<div class="warm">' + puzzle + pod + '</div>';
+}
+
+// Day 2: pick a practice block and a thinking block; BoardCam opens the slide deck made for that pair
+function twoRow(k, cell) {
+  const l = byId(cell.lesson), ch = l && l.choices;
+  if (l && l.rest && !cell.type) return '<div class="two on"><p class="now">' + (l.tools.length > 1 ? 'The slides open with the book work from Day 1, then the lesson quiz.' : 'The slides are the lesson quiz.') +
+    ' No other choices have been made for this lesson yet, so 30 minutes are open.</p></div>';
+  if (!ch || cell.type) return '<div class="two"></div>';
+  const picks = String(cell.picks || '').split('|'), sug = suggest[k] || {}, any = !!(picks[0] || picks[1]);
+  const part = (i, name, head) => '<fieldset><legend>' + head + '</legend>' + ch[name].map(b => {
+    const best = sug[name] === b.key, picked = b.ready && picks[i] === b.key, use = !picks[i] && best && (any || !ch.own || !!ch.usual);
+    return '<button type="button" data-pick="' + i + '" data-key="' + esc(b.key) + '" aria-pressed="' + picked + '" class="' + (picked ? 'picked' : use ? 'use' : '') + '"' + (b.ready ? '' : ' disabled') + '>' +
+      '<b>' + esc(b.name) + '</b><span>' + esc(b.ready ? b.about : 'Not made yet') + '</span>' + (picked ? ' <i>Your pick</i>' : best && b.ready ? ' <i>Suggested</i>' : '') + '</button>';
+  }).join('') + '</fieldset>';
+  const now = any ? 'The slides use your picks.' + (picks[0] && picks[1] ? '' : ' The other block uses the suggestion.') + ' <button type="button" data-unpick>Clear</button>'
+    : ch.own ? 'The slides are the ones already made: ' + esc(l.title.replace(/^Day 2( for [^:]*)?: /, '')) + '. Pick to change them.'
+    : 'The slides use the suggestions. Pick to change them.';
+  const used = (ch.thinking.find(b => b.ready && b.key === (picks[1] || (any || !ch.own ? sug.thinking : ''))) || {}).kind;
+  const cards = ch.cards && used === 'circle' ? '<button type="button" class="cards" data-cards="' + esc(ch.cards) + '">Get the cards to print</button>' : '';
+  return '<div class="two on"><p class="now">' + now + '</p>' + part(0, 'practice', 'Practice, 20 minutes') + part(1, 'thinking', 'Thinking, 30 minutes') + cards + '</div>';
 }
 
 const notePh = type => type === 'test' ? 'Name of the test (Topic 4 Test)' : type === 'special' ? 'Name of the activity' : 'Notes (quiz, assembly, half day…)';
@@ -202,8 +241,6 @@ function render() {
     html += '<tr><td class="course"><b>' + esc(c.name) + '</b><div class="bar" style="background:' + COLOURS[ci % COLOURS.length] + '"></div>' +
       '<button data-fill="' + ci + '" title="Fill the empty days after the first planned lesson with the lessons that come next">Fill the week →</button>' +
       '<button data-hw="' + ci + '" title="Copy this week\'s homework for this class, ready to paste in Google Classroom">Copy homework</button>' +
-      '<button data-pods="' + ci + '" title="Make this week\'s Problems of the Day for this class from the plan and the autograder">Make PODs</button>' +
-      '<button data-doc="' + ci + '" title="Make this week\'s lesson plan for this class as a Google Doc in your lesson plan folder">Lesson plan</button>' +
       '<button data-set="' + ci + '" title="What the slides say on a test day and when students finish early">Class settings</button></td>';
     for (let d = 1; d <= 5; d++) {
       const cell = cells[c.name + '|' + d] || { lesson: '', note: '' };
@@ -213,6 +250,7 @@ function render() {
         '<select class="' + (cell.lesson || cell.type ? '' : 'empty') + '" aria-label="' + esc(what + ' lesson') + '">' + options(c, cell.lesson, cell.type) + '</select>' +
         '<div class="extra"><textarea data-f="directions" placeholder="Directions for the class (shown as a slide)" aria-label="' + esc(what + ' directions') + '">' + esc(cell.directions || '') + '</textarea></div>' +
         '<div class="info">' + info(cell.lesson) + '</div>' +
+        twoRow(c.name + '|' + d, cell) +
         warmRow(c.name + '|' + d, cell) +
         '<textarea class="files" data-f="file" rows="' + Math.max(1, String(cell.file || '').split('\n').length) + '" placeholder="Files to show: Google Drive links, one per line" aria-label="' + esc(what + ' files') + '">' + esc(cell.file || '') + '</textarea>' +
         '<textarea class="hw" data-f="hw" placeholder="Homework" aria-label="' + esc(c.name + ' ' + BOOT.days[d - 1] + ' homework') + '">' + esc(cell.hw || '') + '</textarea>' +
@@ -229,7 +267,7 @@ async function load() {
   try {
     const r = await run('plannerLoad', week);
     if (seq !== loadSeq) return;
-    lessons = r.lessons; cells = r.cells; warm = r.warm || {}; settings = r.settings || {};
+    asked = {}; lessons = r.lessons; cells = r.cells; warm = r.warm || {}; suggest = r.suggest || {}; before = r.before || {}; settings = r.settings || {};
     $('#sheet').href = r.sheetUrl;
     $('#warn').hidden = !r.warn;
     $('#warn').textContent = r.warn || '';
@@ -238,17 +276,72 @@ async function load() {
   } catch (e) { status('Could not load. Reload the page.', true); }
 }
 
-function save(ci, d, now) {
+// redraw the Day 2 boxes and the puzzle and POD lines only, so nothing being typed is lost
+function twoRows() {
+  document.querySelectorAll('#grid td.cell').forEach(td => {
+    const wk = BOOT.courses[+td.dataset.c].name + '|' + td.dataset.d, wr = td.querySelector('.warm'), wh = warmRow(wk, cells[wk] || { lesson: '' });
+    if (wr.outerHTML !== wh && !wr.contains(document.activeElement)) wr.outerHTML = wh;
+    const k = BOOT.courses[+td.dataset.c].name + '|' + td.dataset.d, old = td.querySelector('.two'), html = twoRow(k, cells[k] || { lesson: '' });
+    if (old.outerHTML === html) return;
+    const on = document.activeElement && old.contains(document.activeElement) ? document.activeElement.dataset : null;
+    old.outerHTML = html;
+    if (on && on.key) { const b = td.querySelector('[data-pick="' + on.pick + '"][data-key="' + on.key + '"]'); if (b) b.focus(); }
+  });
+}
+$('#grid').addEventListener('click', e => {
+  const b = e.target.closest('[data-pick],[data-unpick]');
+  if (!b) return;
+  const td = b.closest('td.cell'), ci = +td.dataset.c, d = +td.dataset.d, k = BOOT.courses[ci].name + '|' + d;
+  const picks = String((cells[k] || {}).picks || '|').split('|');
+  if (b.dataset.pick === undefined) { picks[0] = picks[1] = ''; }
+  else picks[+b.dataset.pick] = picks[+b.dataset.pick] === b.dataset.key ? '' : b.dataset.key;   // a second tap takes a pick back
+  cells[k].picks = picks[0] || picks[1] ? picks[0] + '|' + picks[1] : '';
+  twoRows();
+  save(ci, d, true);
+});
+
+// the cards for a circle around the room, as a PDF to print
+$('#grid').addEventListener('click', async e => {
+  const b = e.target.closest('[data-cards]');
+  if (!b) return;
+  b.disabled = true; status('Getting the cards…');
+  try {
+    const f = await run('plannerCards', b.dataset.cards);
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(f.data), c => c.charCodeAt(0))], { type: 'application/pdf' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    status('Cards downloaded.');
+  } catch (err) { status('Could not get the cards. Try again in a few minutes.', true); }
+  b.disabled = false;
+});
+
+// one save at a time, in order, so that the last answer is the one that knows the whole plan. `moved`: another lesson or kind
+// of day, so what is ready for it has to be looked up again
+let line = Promise.resolve();
+function save(ci, d, now, moved) {
   const c = BOOT.courses[ci], k = c.name + '|' + d, w = week;
+  if (moved) { asked[k] = true; twoRows(); }
   clearTimeout(timers[w + k]);
-  timers[w + k] = setTimeout(async () => {
-    const cell = cells[k] || { lesson: '', note: '' };
+  timers[w + k] = setTimeout(() => {
+    const cell = Object.assign({ lesson: '', note: '' }, cells[k]);
     pending++; status('Saving…');
-    try { await run('plannerSave', w, d, c.name, cell.lesson, cell.note, cell.puzzle !== false, cell.pod !== false, cell.hw || '', cell.type || '', cell.directions || '', cell.file || ''); pending--; if (!pending) status('Saved'); }
-    catch (e) { pending--; status(/Drive link/.test(e && e.message) ? e.message : 'Not saved. Check your connection and change it again.', true); }
+    line = line.then(() => send(c, d, k, w, cell));
   }, now ? 0 : 700);
 }
+async function send(c, d, k, w, cell) {
+    try { const r = await run('plannerSave', w, d, c.name, cell.lesson, cell.note, cell.puzzle !== false, cell.pod !== false, cell.hw || '', cell.type || '', cell.directions || '', cell.file || '', cell.picks || '');
+      pending--; if (!pending) status('Saved');
+      if (w === week) { delete asked[k]; if (r) { suggest = r.suggest || suggest; warm = r.warm || warm; } twoRows(); } }
+    catch (e) { pending--; if (w === week) { delete asked[k]; twoRows(); } status(/Drive link/.test(e && e.message) ? e.message : 'Not saved. Check your connection and change it again.', true); }
+}
 
+// the lesson planned last before a day, for a class
+function lessonBefore(ci, d) {
+  const name = BOOT.courses[ci].name;
+  for (let x = d - 1; x >= 1; x--) { const c = cells[name + '|' + x]; if (c && c.lesson) return c.lesson; }
+  return before[name] || '';
+}
 $('#grid').addEventListener('change', e => {
   const td = e.target.closest('td.cell');
   if (td && e.target.dataset.w) {
@@ -261,12 +354,15 @@ $('#grid').addEventListener('change', e => {
   const ci = +td.dataset.c, d = +td.dataset.d, k = BOOT.courses[ci].name + '|' + d;
   // a test day or a special activity day has no lesson of its own
   const type = /^type:/.test(e.target.value) ? e.target.value.slice(5) : '';
-  cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { lesson: type ? '' : e.target.value, type: type });
+  // the same lesson again on the next day is its Day 2: the slides split there. Picking it once more keeps it as it is
+  const two = !type && e.target.value + '_Day2';
+  if (two && byId(two) && lessonBefore(ci, d) === e.target.value && (cells[k] || {}).lesson !== two) e.target.value = two;
+  cells[k] = Object.assign({ lesson: '', note: '' }, cells[k], { lesson: type ? '' : e.target.value, type: type, picks: '' });
   e.target.className = e.target.value ? '' : 'empty';
   td.classList.toggle('test', type === 'test'); td.classList.toggle('special', type === 'special');
   td.querySelector('[data-note]').placeholder = notePh(type);
   td.querySelector('.info').innerHTML = info(type ? '' : e.target.value);
-  save(ci, d, true);
+  save(ci, d, true, true);
 });
 $('#grid').addEventListener('input', e => {
   const td = e.target.closest('td.cell');
@@ -307,75 +403,7 @@ $('#grid').addEventListener('click', async e => {
   const b = e.target.closest('[data-links]'), l = b && byId(b.dataset.links);
   if (l) status(await copyText(linksText(l)) ? 'Student links copied.' : 'Could not copy. Open each link and copy its address.', false);
 });
-// "Make PODs": the planner hands this class's plan to the POD maker (the old Master Planner
-// script, next to the autograder), shows which days it will write for, then asks it to go.
-const Pods = {
-  job: null,
-  async ask(action) {
-    const j = this.job;
-    const res = await fetch(j.url, { method: 'POST', redirect: 'follow', headers: { 'content-type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ key: j.key, action, course: j.course, week: j.week, rows: j.rows }) });
-    const out = await res.json();
-    if (!out || !out.ok) throw new Error((out && out.error) || 'bad answer');
-    return out;
-  },
-  show(title, html, go) {
-    $('#podsTitle').textContent = title;
-    $('#podsBody').innerHTML = html;
-    const g = $('#podsGo');
-    g.hidden = !go; g.disabled = false; g.textContent = 'Make these PODs'; g.onclick = () => Pods.go();   // Class settings borrows this button
-    if (!$('#pods').open) $('#pods').showModal();
-  },
-  async open(c) {
-    this.show('PODs for ' + c.name, '<p>Checking the plan and the autograder…</p>', false);
-    try {
-      const plan = await run('plannerPods', c.name, week);
-      if (!plan.ready) return this.show('PODs for ' + c.name, '<p>The POD maker is not connected yet. Add <b>POD_MAKER_URL</b> and <b>POD_MAKER_KEY</b> to the Courier script properties (see pod-maker/README.md).</p>', false);
-      this.job = { url: plan.url, key: plan.key, rows: plan.rows, course: c.name, week };
-      const p = await this.ask('preview');
-      const making = p.days.filter(d => !d.skip);
-      let html = '<ul>' + p.days.map(d => '<li class="' + (d.skip ? 'skip' : '') + '"><b>' + esc(BOOT.days[d.day - 1] + ' ' + pretty(addDays(week, d.day - 1))) + '</b>: ' +
-        (d.skip ? 'no POD (' + esc(d.skip) + ')' : esc(d.lesson) + (d.review ? ' (review day: built on the latest lesson)' : '')) + '</li>').join('') + '</ul>';
-      html += '<p class="small">Latest lesson taught: ' + esc(p.latest.trim() || 'none') + ' · ' + p.taught + ' lessons taught so far.<br>' +
-        (p.autograder.assignments ? 'Autograder: ' + p.autograder.assignments + ' assignments read; weak spots to spiral: ' + (p.autograder.weak.length ? esc(p.autograder.weak.join(', ')) : 'none right now') + '.'
-                                  : 'Autograder: nothing to read yet, so these PODs follow the lessons only.') + '</p>';
-      html += making.length ? '<p class="small">Making them takes a few minutes and uses your Claude API key, the same as before.</p>' : '<p>Nothing to make for this week.</p>';
-      this.show(making.length + ' POD' + (making.length === 1 ? '' : 's') + ' for ' + c.name, html, making.length > 0);
-    } catch (e) { this.show('PODs for ' + c.name, '<p class="bad">Could not check: ' + esc(e.message || e) + '</p>', false); }
-  },
-  async go() {
-    const j = this.job;
-    this.show('Making ' + j.course + ' PODs…', '<p>Claude is writing them. This takes a few minutes; keep this tab open.</p>', false);
-    $('#podsClose').disabled = true;
-    try {
-      const r = await this.ask('generate');
-      this.show(r.count + ' POD' + (r.count === 1 ? '' : 's') + ' written',
-        (r.warnings.length ? '<p class="bad">Some days were not made. Press Make PODs again later for them.<br>' + r.warnings.map(esc).join('<br>') + '</p>' : '') +
-        '<p>Last step, same as before: open Worksheet Maker so it makes the PDFs and puts them in Drive.</p><a class="big" target="_blank" rel="noopener" href="' + esc(r.syncUrl) + '">Open Worksheet Maker →</a>' +
-        '<p class="small">Once the PDFs are in the POD folder they show up here and in BoardCam on their own.</p>', false);
-    } catch (e) { this.show('PODs were not made', '<p class="bad">' + esc(e.message || e) + '</p><p class="small">If this took longer than six minutes, some may still have been written: check Worksheet Maker before trying again.</p>', false); }
-    $('#podsClose').disabled = false;
-  },
-};
-$('#grid').addEventListener('click', e => { const b = e.target.closest('[data-pods]'); if (b) Pods.open(BOOT.courses[+b.dataset.pods]); });
-// "Lesson plan": the same hand-off, asking for the week's lesson plan Google Doc instead
-Pods.plan = async function (c) {
-  const name = 'Lesson plan for ' + c.name;
-  this.show(name, '<p>Writing the Google Doc…</p>', false);
-  try {
-    const plan = await run('plannerPods', c.name, week);
-    if (!plan.ready) return this.show(name, '<p>The old planner is not connected yet. Add <b>POD_MAKER_URL</b> and <b>POD_MAKER_KEY</b> to the Courier script properties (see pod-maker/README.md).</p>', false);
-    this.job = { url: plan.url, key: plan.key, rows: plan.rows, course: c.name, week };
-    const r = await this.ask('lessonPlan');
-    this.show(name, '<p><b>' + esc(r.doc.title) + '</b><br><span class="small">Saved in ' + esc(r.doc.folderName || 'Drive') + '.</span></p>' +
-      '<a class="big" target="_blank" rel="noopener" href="' + esc(r.doc.url) + '">Open the Google Doc →</a>' +
-      '<p class="small">Pressing Lesson plan again makes a new Doc; it does not replace this one.</p>', false);
-  } catch (e) { this.show(name, '<p class="bad">Could not make it: ' + esc(e.message || e) + '</p>', false); }
-};
-$('#grid').addEventListener('click', e => { const b = e.target.closest('[data-doc]'); if (b) Pods.plan(BOOT.courses[+b.dataset.doc]); });
-$('#podsGo').onclick = () => Pods.go();
-$('#podsClose').onclick = () => { $('#pods').close(); load(); };
-$('#pods').addEventListener('cancel', e => { if ($('#podsClose').disabled) e.preventDefault(); });
+$('#boxClose').onclick = () => $('#box').close();
 // "Fill the week": after the first planned lesson, put the next lessons on the empty days that follow
 $('#grid').addEventListener('click', e => {
   const b = e.target.closest('[data-fill]');
@@ -388,7 +416,7 @@ $('#grid').addEventListener('click', e => {
     if (at < 0 || at + 1 >= list.length || cell.note || cell.type) continue;   // a day with a note (quiz, half day) is left alone
     at++;
     cells[k] = Object.assign({}, cell, { lesson: list[at].id, note: '' });
-    save(ci, d, true);
+    save(ci, d, true, true);
     changed++;
   }
   if (changed) render();
@@ -400,19 +428,19 @@ $('#grid').addEventListener('click', e => {
   const b = e.target.closest('button[data-set]');
   if (!b) return;
   const c = BOOT.courses[+b.dataset.set], cur = settings[c.name] || {};
-  $('#podsTitle').textContent = 'Class settings for ' + c.name;
-  $('#podsBody').innerHTML = '<p class="small">One line per point. Leave a box empty to leave that slide out.</p>' +
+  $('#boxTitle').textContent = 'Class settings for ' + c.name;
+  $('#boxBody').innerHTML = '<p class="small">One line per point. Leave a box empty to leave that slide out.</p>' +
     '<label for="setDone">When you finish (after book work on lesson days)</label><textarea id="setDone"></textarea>' +
     '<label for="setTest">Test day expectations</label><textarea id="setTest"></textarea><p class="small" id="setMsg"></p>';
   $('#setDone').value = cur.finished || ''; $('#setTest').value = cur.test || '';
-  const go = $('#podsGo');
+  const go = $('#boxGo');
   go.hidden = false; go.disabled = false; go.textContent = 'Save';
   go.onclick = async () => {
     go.disabled = true; $('#setMsg').textContent = 'Saving…';
-    try { settings = await run('plannerSettings', c.name, $('#setDone').value, $('#setTest').value); $('#pods').close(); status('Saved'); }
+    try { settings = await run('plannerSettings', c.name, $('#setDone').value, $('#setTest').value); $('#box').close(); status('Saved'); }
     catch (err) { go.disabled = false; $('#setMsg').textContent = 'Not saved: ' + (err && err.message || err); }
   };
-  $('#pods').showModal();
+  $('#box').showModal();
 });
 
 $('#prev').onclick = () => { week = addDays(week, -7); load(); };
