@@ -2,7 +2,7 @@
  * Eyes up, CYU, Practice), who has finished, who needs help, and the groups.
  *
  * Off until it is switched on under More. It talks to the practice app's teacher service after a
- * sign-in. A student is an animal here. Nothing about a student is written to this iPad or the
+ * sign-in. A topic can open with a pre-skills check, which has a row of its own under the five. A student is an animal here. Nothing about a student is written to this iPad or the
  * board: results are held in memory, and the board gets a problem and a percent, never who.
  *
  * It is drawn on the iPad only: the native app sends the board one page, never this screen. Plain
@@ -28,7 +28,9 @@ const MODES = {
   cyu: { name: 'CYU', sub: 'All start the 4 problems', dark: '#1e63c4', light: '#86b6ee', icon: I('<circle cx="12" cy="12" r="9"/><path d="M8 12.500l2.800 2.800L16.500 9"/>') },
   practice: { name: 'Practice', sub: 'Each on their own', dark: '#0f7b6c', light: '#5fc9b8', icon: I('<path d="M4 20l1-4L16.500 4.500a2.100 2.100 0 0 1 3 3L8 19z"/><path d="M14 7l3 3"/>') },
 };
-const TASKS = ['pod', 'cyu'], LABEL = { pod: 'POD', cyu: 'CYU' };
+const TASKS = ['pod', 'cyu'], LABEL = { pod: 'POD', cyu: 'CYU' }, CHECK = 'pre-skills check';
+// A topic's pre-skills check runs on the CYU's rails. What the class is doing, by the name the teacher knows.
+const label = (v, start) => (v && v.ready && v.now && v.now.task === 'cyu' ? (start ? CHECK[0].toUpperCase() + CHECK.slice(1) : CHECK) : LABEL[v.now.task]);
 const mmss = n => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0');
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16)));
 
@@ -197,8 +199,8 @@ function drawOver(c, o) {
   x.textBaseline = 'alphabetic';
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
   x.fillStyle = '#7b3fa0'; x.fillRect(0, 0, W, 130);
-  text(`GO OVER THE ${LABEL[o.task]}`, M, 84, 54, 700, '#fff');
-  text(`Problem ${o.item} of ${o.total}`, M + 760, 84, 54, 400, '#fff');
+  text(`GO OVER THE ${o.label.toUpperCase()}`, M, 84, 54, 700, '#fff');
+  text(`Problem ${o.item} of ${o.total}`, M + (o.label.length > 4 ? 1160 : 760), 84, 54, 400, '#fff');
   panel(W - M - 380, 28, 380, 76, '#fff'); text('Eyes up here', W - M - 190, 82, 44, 700, '#16181d', 'center');
 
   const low = 890, room = W - 2 * M;   // the bottom part keeps its place, so ink on the problem stays right
@@ -242,7 +244,7 @@ function putUp(item, shown) {
   const v = st.v, p = v && v.problems[item - 1];
   if (!p) return;
   st.up = true;
-  const job = { task: v.now.task, item, total: v.total, prompt: p.board.prompt, choices: p.board.choices, answer: p.board.answer, pct: p.pct == null ? 0 : p.pct, common: shared(p), shown };
+  const job = { task: v.now.task, label: label(v), item, total: v.total, prompt: p.board.prompt, choices: p.board.choices, answer: p.board.answer, pct: p.pct == null ? 0 : p.pct, common: shared(p), shown };
   putting = putting.then(async () => {
     if (!st.up) return;
     const was = own(), problem = job.task + ':' + v.now.lesson + ':' + item, key = problem + ':' + (shown ? 1 : 0) + ':' + job.pct;
@@ -250,7 +252,7 @@ function putUp(item, shown) {
     const c = document.createElement('canvas');
     drawOver(c, job);
     const cap = await B.addPage(c, c.width, c.height, { kind: 'slide', maxEdge: B.SLIDE_EDGE, after: was || undefined, strokes: was && was.meta.problem === problem ? was.strokes.slice() : [],
-      meta: { mc: key, problem, title: LABEL[job.task] + ', problem ' + item } });
+      meta: { mc: key, problem, title: label(v, true) + ', problem ' + item } });
     c.width = c.height = 0;
     B.showInActive(cap);
     for (const o of S.captures.filter(k => k.meta && k.meta.mc && k !== cap)) B.deleteCapture(o, true);
@@ -313,7 +315,8 @@ function chooseLesson() {
   if (!c) return '';
   const has = l => c.lessons.some(x => x.id === l);
   const running = st.v && st.v.id === c.id && st.v.now && st.v.now.mode !== 'home' && st.v.now.lesson;
-  return st.lesson && has(st.lesson) ? st.lesson : running && has(running) ? running : d && d.course === c.course && has(d.lesson) ? d.lesson : c.lesson && has(c.lesson) ? c.lesson : (c.lessons.find(l => l.cyu) || c.lessons[0]).id;
+  const pre = running && (st.v.readies || []).find(r => r.id === running);   // a pre-skills check is running: the lesson it goes in front of
+  return st.lesson && has(st.lesson) ? st.lesson : running && has(running) ? running : d && d.course === c.course && has(d.lesson) ? d.lesson : pre && has(pre.before) ? pre.before : c.lesson && has(c.lesson) ? c.lesson : (c.lessons.find(l => l.cyu) || c.lessons[0]).id;
 }
 const mode = () => (st.want ? st.want.mode : st.v && st.v.now ? st.v.now.mode : 'home');
 const running = () => mode() !== 'home';
@@ -360,7 +363,7 @@ async function refresh() {
 let sending = false;
 const queue = [];
 function send(job) {
-  if (job.mode) { for (let i = queue.length - 1; i >= 0; i--) if (!queue[i].started) queue.splice(i, 1); st.want = { mode: job.mode, since: Date.now(), tries: 0 }; }
+  if (job.mode) { for (let i = queue.length - 1; i >= 0; i--) if (!queue[i].started) queue.splice(i, 1); st.want = { mode: job.mode, ready: job.ready, since: Date.now(), tries: 0 }; }
   queue.push(job);
   draw();
   if (!sending) pump();
@@ -398,16 +401,18 @@ async function pump() {
   draw(); beat();
 }
 const worst = () => { const ps = st.v ? st.v.problems.filter(p => p.n) : []; return ps.length ? ps.reduce((a, b) => (b.pct < a.pct ? b : a)).item : 1; };
-function go(m) {
-  const now = mode();
-  if (!cls() || m === now || (m === 'over' && !(st.v && st.v.now && st.v.now.task))) return;
+// `ready` is a pre-skills check, such as 5-0. It is sent as a CYU with that id.
+function go(m, ready) {
+  const now = mode(), n = st.v && st.v.now, other = m === 'cyu' && now === 'cyu' && !st.want && n && n.lesson !== (ready || chooseLesson());
+  if (other) { toast(`Tap Eyes up or Practice first, then start the ${ready ? CHECK : 'CYU'}.`, 3500); return; }
+  if (!cls() || m === now || (m === 'over' && !(n && n.task))) return;
   st.who = null;
-  const lesson = chooseLesson(), body = { action: 'class_press', mode: m, lesson, press: uuid() };
+  const lesson = ready || chooseLesson(), body = { action: 'class_press', mode: m, lesson, press: uuid() };
   if (m === 'over') { body.item = worst(); putUp(body.item, false); } else takeDown();
-  send({ mode: m, body, then: v => { if (v.now.mode === 'over') { if (st.up) putUp(v.now.item, v.now.shown); } else takeDown(); } });
+  send({ mode: m, ready, body, then: v => { if (v.now.mode === 'over') { if (st.up) putUp(v.now.item, v.now.shown); } else takeDown(); } });
 }
 const DO = {
-  hide, shut, go,
+  hide, shut, go(m) { go(m); }, ready(id) { go('cyu', id); },
   end() { go('home'); },
   undo() { st.undoAt = 0; send({ body: { action: 'class_undo', press: uuid() }, then: v => { if (v.now.mode === 'over') putUp(v.now.item, v.now.shown); else takeDown(); } }); },
   tab(t) { st.tab = t; draw(); }, who(sid) { st.who = sid; draw(); }, unwho() { st.who = null; draw(); },
@@ -462,7 +467,7 @@ async function points(day) {
 /* ------------------------------------------------------------------ drawing */
 const who = sid => Names.of(sid) || sid;
 const MARK = { got: '✓', nearly: '2', notyet: '✗' };
-const marks = s => `<span class="mk">${s.rows.map((r, k) => `<i class="${r && r.level || ''}">${r && r.level ? (r.level === 'nearly' && r.guess && r.first ? '?' : MARK[r.level]) : k + 1}</i>`).join('')}</span>`;
+const marks = s => `<span class="mk${s.rows.length > 4 ? ' eight' : ''}">${s.rows.map((r, k) => `<i class="${r && r.level || ''}">${r && r.level ? (r.level === 'nearly' && r.guess && r.first ? '?' : MARK[r.level]) : k + 1}</i>`).join('')}</span>`;
 const by = sid => st.v.students.find(s => s.sid === sid);
 const chip = (sid, small) => `<button class="chip" data-m="who:${esc(sid)}">${esc(who(sid))}${small ? `<small>${small}</small>` : ''}</button>`;
 const seconds = () => { const n = st.v.now; return n.seconds + (n.mode === n.task && n.open ? (Date.now() - st.at) / 1000 : 0); };
@@ -470,10 +475,20 @@ const undoLive = () => !st.want && st.undoAt > Date.now() && st.v && st.v.now.un
 function five() {
   const v = st.v, m = mode(), n = v && v.now, c = cls(), lesson = chooseLesson(), hasCyu = c && (c.lessons.find(l => l.id === lesson) || {}).cyu;
   return `<div class="five">${Object.entries(MODES).map(([k, b]) => {
-    const on = m === k, off = !n || (k === 'over' && !n.task) || (k === 'cyu' && !hasCyu), closed = v && v.closed[k] && n.mode !== 'home';
-    const sub = off && k === 'cyu' && n ? 'None for this lesson' : on ? (st.want ? 'Sending…' : TASKS.includes(k) ? 'Open now' : b.sub) : closed ? 'Closed. Tap to reopen' : k === 'over' && n && n.task ? LABEL[n.task] + ' results on the board' : b.sub;
+    const pre = k === 'cyu' && v && (st.want ? st.want.ready : v.ready), on = m === k && !pre, off = !n || (k === 'over' && !n.task) || (k === 'cyu' && !hasCyu), closed = v && v.closed[k] && !pre && n.mode !== 'home';
+    const sub = off && k === 'cyu' && n ? 'None for this lesson' : on ? (st.want ? 'Sending…' : TASKS.includes(k) ? 'Open now' : b.sub) : closed ? 'Closed. Tap to reopen' : k === 'over' && n && n.task ? (v.ready && n.task === 'cyu' ? 'Pre-skills on the board' : LABEL[n.task] + ' results on the board') : b.sub;
     return `<button data-m="go:${k}" class="${on ? 'on' : ''}" aria-pressed="${on}" style="--c:${b.dark};--t:${b.light}"${off ? ' disabled' : ''}><span>${b.icon}${on && !st.want ? `<em${TASKS.includes(k) ? ' id="mcTime"' : ''}>${TASKS.includes(k) ? mmss(seconds()) : 'On now'}</em>` : ''}</span><b>${b.name}</b><small>${sub}</small></button>`;
-  }).join('')}</div>`;
+  }).join('')}</div>${readyRow()}`;
+}
+// The pre-skills check of this lesson's topic: there until the topic's first lesson is over, and while it is what the class is on.
+function readyRow() {
+  const v = st.v, n = v && v.now, lesson = chooseLesson();
+  if (!n || !v.readies) return '';
+  const r = v.readies.find(x => (v.ready && v.ready.id === x.id && n.mode !== 'home') || x.before === lesson);
+  if (!r) return '';
+  const mine = (st.want && st.want.mode === 'cyu' ? st.want.ready : v.ready && v.ready.id) === r.id, on = mine && mode() === 'cyu';
+  const sub = on ? (st.want ? 'Sending…' : 'Open now') : mine && n.open ? 'Paused. Tap to go on' : r.state === 'new' ? `${r.total} problems on what Topic ${esc(r.topic)} builds on. Not graded.` : 'Given. Tap to open it again';
+  return `<div class="pre"><button data-m="ready:${esc(r.id)}" class="${on ? 'on' : ''}" aria-pressed="${on}"><b>Topic ${esc(r.topic)} pre-skills check</b><small>${sub}</small>${on && !st.want ? `<em id="mcTime">${mmss(seconds())}</em>` : ''}</button></div>`;
 }
 function nowRow() {
   const v = st.v, n = v.now, t = n.task, away = v.away, here = v.here.length;
@@ -483,27 +498,27 @@ function nowRow() {
   const notHere = away.length ? `Not signed in: <b>${away.length > 5 ? away.length + ' students' : away.map(a => esc(who(a))).join(', ')}</b>` : 'Everyone is signed in.';
   if (!t || n.mode === 'home') return `<div class="now"><div class="n"><b>${here}</b> signed in</div><div class="bar" aria-hidden="true">${'<i class="d"></i>'.repeat(here)}${'<i></i>'.repeat(away.length)}</div>${line || `<div class="miss">${notHere}</div>`}</div>`;
   const group = v.students.filter(s => s.here), none = group.filter(s => !s.rows.some(Boolean)), some = group.length - v.finished - none.length;
-  const say = !n.open ? `${LABEL[t]} is closed.` : n.mode === 'eyes' ? `${LABEL[t]} is paused.` : none.length ? `No answers yet: <b>${none.length > 4 ? none.length + ' students' : none.map(s => esc(who(s.sid))).join(', ')}</b>` : 'Everyone has started.';
-  return `<div class="now"><div class="n"><b>${v.finished}</b> of ${group.length} finished${n.mode === t ? '' : ` the ${LABEL[t]}`}</div><div class="bar" aria-hidden="true">${'<i class="d"></i>'.repeat(v.finished)}${'<i class="w"></i>'.repeat(Math.max(0, some))}${'<i></i>'.repeat(none.length)}</div>${line || `<div class="miss">${say}<br>${notHere}</div>`}</div>`;
+  const say = !n.open ? `${label(v, true)} is closed.` : n.mode === 'eyes' ? `${label(v, true)} is paused.` : none.length ? `No answers yet: <b>${none.length > 4 ? none.length + ' students' : none.map(s => esc(who(s.sid))).join(', ')}</b>` : 'Everyone has started.';
+  return `<div class="now"><div class="n"><b>${v.finished}</b> of ${group.length} finished${n.mode === t || v.ready ? '' : ` the ${label(v)}`}</div><div class="bar" aria-hidden="true">${'<i class="d"></i>'.repeat(v.finished)}${'<i class="w"></i>'.repeat(Math.max(0, some))}${'<i></i>'.repeat(none.length)}</div>${line || `<div class="miss">${say}<br>${notHere}</div>`}</div>`;
 }
 function live() {
   const v = st.v, h = v.help;
   const inner = st.tab === 'all'
     ? `<div class="every">${v.students.map(s => (s.here ? `<button class="chip" data-m="who:${esc(s.sid)}">${esc(who(s.sid))}${marks(s)}</button>` : `<span class="chip off">${esc(who(s.sid))}<small>not here</small></span>`)).join('')}</div>`
-    : h.length ? `<div class="hlp">${h.map(x => `<button class="hc${x.hot ? ' hot' : ''}" data-m="who:${esc(x.sid)}"><b>${esc(who(x.sid))}${marks(by(x.sid))}</b><span class="w">${esc(x.why)}</span></button>`).join('')}</div>` : '<p class="quiet">Nobody is stuck. Students show up here when they stop for two minutes, or miss two problems.</p>';
+    : h.length ? `<div class="hlp">${h.map(x => `<button class="hc${x.hot ? ' hot' : ''}" data-m="who:${esc(x.sid)}"><b>${esc(who(x.sid))}${marks(by(x.sid))}</b><span class="w">${esc(x.why)}</span></button>`).join('')}</div>` : `<p class="quiet">Nobody is stuck. Students show up here when they stop for two minutes, or miss ${v.total > 4 ? 'three' : 'two'} problems.</p>`;
   return `<div class="low two"><div class="box"><h4><span class="seg"><button data-m="tab:help" class="${st.tab === 'help' ? 'on' : ''}" aria-pressed="${st.tab === 'help'}">Needs help${h.length ? ` (${h.length})` : ''}</button><button data-m="tab:all" class="${st.tab === 'all' ? 'on' : ''}" aria-pressed="${st.tab === 'all'}">Everyone</button></span><span>Tap a student</span></h4><div class="scr">${inner}</div></div>
-    <div class="box"><h4>Each problem</h4><div class="scr prs">${v.problems.map(p => `<div class="pr"><span>${p.item}. ${esc(p.name)}</span><b>${p.n ? p.pct + '%' : ''}</b><span class="tr${p.pct < 60 ? ' lo' : ''}"><i style="width:${p.pct || 0}%"></i></span>${p.common && p.common.n > 1 ? `<small>${p.common.n} ${v.now.task === 'cyu' ? 'made the same mistake, like' : 'wrote'} ${html(p.common.text)}</small>` : ''}</div>`).join('')}</div><p class="quiet foot">Percent right on the first try, so far</p></div></div>`;
+    <div class="box"><h4>Each problem</h4><div class="scr prs${v.total > 4 ? ' eight' : ''}">${v.problems.map(p => `<div class="pr"><span>${p.item}. ${esc(p.name)}</span><b>${p.n ? p.pct + '%' : ''}</b><span class="tr${p.pct < 60 ? ' lo' : ''}"><i style="width:${p.pct || 0}%"></i></span>${p.common && p.common.n > 1 ? `<small>${p.common.n} ${v.now.task === 'cyu' ? 'made the same mistake, like' : 'wrote'} ${html(p.common.text)}</small>` : ''}</div>`).join('')}</div><p class="quiet foot">Percent right on the first try, so far</p></div></div>`;
 }
 function over() {
   const v = st.v, n = v.now, up = !!own() && B.current() === own();
-  return `<div class="low over"><div class="ov">${v.problems.map(p => { const on = up && n.item === p.item; return `<button class="oc${on ? ' on' : ''}" data-m="item:${p.item}"><span>${p.item}. ${esc(p.name)}</span><b>${p.n ? p.pct + '%' : 'None'}</b><div class="c">${shared(p) ? `Common wrong answer<strong>${html(shared(p))}</strong>` : p.n ? (p.pct === 100 ? 'Nobody missed it' : 'No shared mistake') : 'Nobody answered it'}</div><em>${on ? 'On the board' : p.n && p.pct >= 90 ? 'You could skip this' : 'Tap to show'}</em></button>`; }).join('')}</div>
+  return `<div class="low over"><div class="ov${v.problems.length > 4 ? ' eight' : ''}">${v.problems.map(p => { const on = up && n.item === p.item; return `<button class="oc${on ? ' on' : ''}" data-m="item:${p.item}"><span>${p.item}. ${esc(p.name)}</span><b>${p.n ? p.pct + '%' : 'None'}</b><div class="c">${shared(p) ? `Common wrong answer<strong>${html(shared(p))}</strong>` : p.n ? (p.pct === 100 ? 'Nobody missed it' : 'No shared mistake') : 'Nobody answered it'}</div><em>${on ? 'On the board' : p.n && p.pct >= 90 ? 'You could skip this' : 'Tap to show'}</em></button>`; }).join('')}</div>
     <div class="acts"><button class="act go" data-m="answer"${up ? '' : ' disabled'}>${n.shown ? 'Hide the answer' : 'Show the answer'}</button>${up ? '<button class="act" data-m="down">Put my slide back up</button>' : '<button class="act" data-m="back">Put the results back up</button>'}</div></div>`;
 }
 function three() {
-  const v = st.v, g = v.groups, t = LABEL[v.now.task], fix = v.problems.map(p => [p, g.fix.filter(x => x.item === p.item)]).filter(([, l]) => l.length).sort((a, b) => b[1].length - a[1].length);
+  const v = st.v, g = v.groups, t = label(v), fix = v.problems.map(p => [p, g.fix.filter(x => x.item === p.item)]).filter(([, l]) => l.length).sort((a, b) => b[1].length - a[1].length);
   return `<div class="low three"><div class="box"><h4>Start with you<span>${g.you.length}</span></h4><div class="scr"><div class="chips${g.you.length > 7 ? '' : ' wide'}">${g.you.map(x => chip(x.sid, g.you.length > 7 ? (x.done < v.total ? 'did ' + x.done : '') : esc(x.why))).join('') || '<p class="quiet">Nobody</p>'}</div></div></div>
-    <div class="box"><h4>One thing to fix<span>${g.fix.length}</span></h4><div class="scr">${fix.map(([p, l]) => `<p class="grpn">${p.item}. ${esc(p.name)}</p><div class="chips">${l.map(x => chip(x.sid)).join('')}</div>`).join('') || '<p class="quiet">Nobody</p>'}</div></div>
-    <div class="box"><h4>Ready to go further<span>${g.further.length}</span></h4><div class="scr"><div class="chips">${g.further.map(x => chip(x.sid)).join('') || '<p class="quiet">Nobody yet</p>'}</div></div><p class="quiet foot">From the ${t}. Tap a student to see their answers.</p></div></div>`;
+    <div class="box"><h4>${v.ready ? 'Practicing these' : 'One thing to fix'}<span>${new Set(g.fix.map(x => x.sid)).size}</span></h4><div class="scr">${fix.map(([p, l]) => `<p class="grpn">${p.item}. ${esc(p.name)}</p><div class="chips">${l.map(x => chip(x.sid)).join('')}</div>`).join('') || '<p class="quiet">Nobody</p>'}</div></div>
+    <div class="box"><h4>${v.ready ? 'Ready for Topic ' + esc(v.ready.topic) : 'Ready to go further'}<span>${g.further.length}</span></h4><div class="scr"><div class="chips">${g.further.map(x => chip(x.sid)).join('') || '<p class="quiet">Nobody yet</p>'}</div></div><p class="quiet foot">From the ${t}. Tap a student to see their answers.</p></div></div>`;
 }
 function before() {
   const v = st.v, c = cls(), lesson = chooseLesson();
@@ -517,8 +532,8 @@ function side() {
   const s = st.who && st.v && by(st.who), v = st.v;
   if (!s || !v.now.task) return '';
   const t = v.now.task, m = v.now.mode;
-  const where = m === 'home' ? '' : m === 'eyes' || m === 'over' ? 'Paused.' : m === 'practice' || s.done >= v.total ? `In practice now, ${s.practiced} done.` : `Working on ${LABEL[t]} problem ${s.done + 1}.`;
-  return `<button class="veil" data-m="unwho" aria-label="Close"></button><div class="side" role="dialog" aria-label="${esc(s.sid)}"><header><b>${esc(who(s.sid))}</b><button data-m="unwho">Done</button></header><p>${s.done < v.total && !v.now.open ? `Didn't finish the ${LABEL[t]}. ` : ''}${where}</p><div class="scr">${v.problems.map((p, k) => {
+  const where = m === 'home' ? '' : m === 'eyes' || m === 'over' ? 'Paused.' : m === 'practice' || s.done >= v.total ? `In practice now, ${s.practiced} done.` : `Working on ${label(v)} problem ${s.done + 1}.`;
+  return `<button class="veil" data-m="unwho" aria-label="Close"></button><div class="side" role="dialog" aria-label="${esc(s.sid)}"><header><b>${esc(who(s.sid))}</b><button data-m="unwho">Done</button></header><p>${s.done < v.total && !v.now.open ? `Didn't finish the ${label(v)}. ` : ''}${where}</p><div class="scr">${v.problems.map((p, k) => {
     const r = s.rows[k], l = r && r.level;
     return `<div class="it"><strong><span class="mk"><i class="${l || ''}">${MARK[l] || k + 1}</i></span> ${esc(p.name)}</strong>${r && r.wrote ? `<span class="l">Wrote <b>${html(r.wrote)}</b>${r.then ? `, then <b>${html(r.then)}</b>` : ''}${r.guess ? ' <small>said it was a guess</small>' : ''}</span>${r.first ? '' : `<span class="l">Answer <b>${html(r.answer)}</b></span>`}` : '<span class="l">Not answered</span>'}</div>`;
   }).join('')}</div></div>`;
@@ -550,7 +565,7 @@ function draw() {
   const c = cls(), cur = B.current(), on = !st.login && st.list, name = cur ? (cur.meta && cur.meta.title) || (cur.kind === 'photo' ? 'a photo' : cur.kind === 'blank' ? 'a blank page' : 'slide ' + (cur.page || '')) : 'nothing yet';
   const m = st.v && st.v.now ? mode() : 'home';
   const h = `<div class="mcs"><div class="mtop"><button class="back" data-m="hide">${cur ? `<img src="${esc(cur.thumb)}" alt="">` : ''}‹ Back to the slide</button>
-      <h3>${on && c ? `${st.list.filter(x => x.on).length > 1 ? `<select id="mcClass" aria-label="Class">${st.list.filter(x => x.on).map(x => `<option value="${esc(x.id)}"${x.id === c.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>` : esc(c.label)}${st.v ? ', Lesson ' + esc(m === 'home' ? chooseLesson() : st.v.now.lesson || chooseLesson()) : ''}` : 'Mission Control'}<small>On the board: ${esc(name)}. ${Names.on ? '<b class="samp">Names are showing.</b> ' : ''}${B.isNative ? "The class can't see this screen." : 'If you mirror your iPad, the class sees this screen.'}</small></h3>
+      <h3>${on && c ? `${st.list.filter(x => x.on).length > 1 ? `<select id="mcClass" aria-label="Class">${st.list.filter(x => x.on).map(x => `<option value="${esc(x.id)}"${x.id === c.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>` : esc(c.label)}${st.v ? (m !== 'home' && st.v.ready ? ', Topic ' + esc(st.v.ready.topic) + ' pre-skills' : ', Lesson ' + esc(m === 'home' ? chooseLesson() : st.v.now.lesson || chooseLesson())) : ''}` : 'Mission Control'}<small>On the board: ${esc(name)}. ${Names.on ? '<b class="samp">Names are showing.</b> ' : ''}${B.isNative ? "The class can't see this screen." : 'If you mirror your iPad, the class sees this screen.'}</small></h3>
       ${st.v ? `<button class="end" data-m="names">${Names.on ? 'Hide names' : 'Names'}</button>${m === 'home' ? '<button class="end" data-m="points">POD points</button><button class="end" data-m="out">Sign out</button>' : '<button class="end" data-m="end">End class</button>'}` : ''}</div>
     ${on && c && c.on ? five() : ''}${lower()}</div>${side()}`;
   if (h !== lastHtml) {
@@ -564,7 +579,7 @@ function draw() {
 function badge() {
   const v = st.v, b = $('#mcCount'), m = v && v.now ? mode() : 'home';
   b.hidden = !st.on || m === 'home';
-  if (!b.hidden) b.textContent = st.want && st.want.tries ? 'No internet' : TASKS.includes(m) ? `${LABEL[m]} ${st.want ? '' : v.finished + ' of ' + v.here.length}` : MODES[m].name;
+  if (!b.hidden) b.textContent = st.want && st.want.tries ? 'No internet' : TASKS.includes(m) ? `${m === 'cyu' && v.ready ? 'Pre-skills' : LABEL[m]} ${st.want ? '' : v.finished + ' of ' + v.here.length}` : MODES[m].name;
 }
 setInterval(() => {
   const t = $('#mcTime'); if (t && st.v) t.textContent = mmss(seconds());
