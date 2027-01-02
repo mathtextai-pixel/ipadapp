@@ -664,11 +664,14 @@ function carryInk(c) {
 }
 
 /* The bar over the slides, on this iPad only. */
+let barHeld = 0;
 function bar() {
+  if (barHeld) return;   // a press is under way: a count that changes now must not swap the button out from under the finger
   const el = $('#runBar'), c = B.current(), run = st.on && meta(c).run, go_ = st.on && meta(c).go;
   const h = run ? startBar(run) : go_ ? goBar(c.meta) : '';
   el.hidden = !h;
-  if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; }
+  const k = h.replace(/(id="runTime">)[^<]*/, '$1');   // the clock ticks by itself: only a real change draws the buttons again
+  if (el.dataset.h !== k) { el.innerHTML = h; el.dataset.h = k; }
 }
 const btn = (act, text, kind) => `<button data-m="${act}"${kind ? ` class="${kind}"` : ''}>${text}</button>`;
 const offline = () => (st.want && st.want.tries ? "No internet. Their screens haven't changed yet, and I'm still trying." : '');
@@ -897,7 +900,16 @@ $('#mcLayer').addEventListener('paste', e => {
   takeNames(e.clipboardData ? e.clipboardData.getData('text/plain') : '');
 });
 // The buttons over the slides change under the finger: a second tap in a hurry is not a press of the next one.
-if (DECK) $('#runBar').addEventListener('click', e => { if (Date.now() - st.tapped < 700) { e.stopPropagation(); return; } if (e.target.closest('button')) st.tapped = Date.now(); }, true);
+if (DECK) {
+  const el = $('#runBar'), hold = ms => { clearTimeout(barHeld); barHeld = setTimeout(() => { barHeld = 0; bar(); }, ms); };
+  el.addEventListener('pointerdown', () => hold(1500), true);
+  for (const e of ['pointerup', 'pointercancel']) window.addEventListener(e, () => { if (barHeld) hold(400); }, true);
+  el.addEventListener('click', e => {
+    clearTimeout(barHeld); barHeld = 0;
+    if (Date.now() - st.tapped < 700) { e.stopPropagation(); bar(); return; }
+    if (e.target.closest('button')) st.tapped = Date.now();
+  }, true);
+}
 $('#mcBtn').addEventListener('click', show);
 $('#mcSwitch').addEventListener('click', () => {
   B.closeMenus(); setOn(!st.on);
